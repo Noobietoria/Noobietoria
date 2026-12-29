@@ -109,7 +109,7 @@ public partial class AuthScreen : ScreenBase
                 return "Tên người chơi dài 3-20 ký tự, chỉ gồm chữ không dấu, số và _.";
             }
         }
-        if (password.Length < 6) return "Mật khẩu phải có ít nhất 6 ký tự.";
+        if (_register && password.Length < 12) return "Mật khẩu phải có ít nhất 12 ký tự.";
         if (_register && password != _confirm.Text) return "Mật khẩu nhập lại không khớp.";
         return null;
     }

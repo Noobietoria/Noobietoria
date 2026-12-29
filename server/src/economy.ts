@@ -132,13 +132,14 @@ export function audioPreview(b: Uint8Array): Uint8Array | null {
   return null;
 }
 
-/** OGG Vorbis hoặc WAV PCM. Phí 1 brick cho mỗi 20 giây, làm tròn lên. */
+/** OGG Vorbis hoặc WAV PCM. Phí dựa trên dung lượng, không tin thời lượng khai trong file. */
 export function checkAudio(b: Uint8Array): Media | null {
   if (b.length < 44 || b.length > MAX_AUDIO_BYTES) return null;
   const ogg = tag(b, 0, "OggS");
   const seconds = ogg ? oggSeconds(b) : tag(b, 0, "RIFF") && tag(b, 8, "WAVE") ? wavSeconds(b) : 0;
   if (!(seconds > 0 && seconds <= 3600)) return null;
-  // Độ dài trong file OGG sửa được, nên tính thêm theo dung lượng (tối đa 320 kbps).
-  const bySize = ogg ? Math.ceil(b.length / (40_000 * AUDIO_SECONDS_PER_BRICK)) : 0;
-  return { seconds, fee: Math.max(1, Math.ceil(seconds / AUDIO_SECONDS_PER_BRICK - 1e-6), bySize) };
+  // Tính theo giả định bảo thủ 16 kbps: mỗi 40 KB ít nhất tương đương một brick.
+  const billableSeconds = b.length / 2_000;
+  const fee = Math.max(1, Math.ceil(billableSeconds / AUDIO_SECONDS_PER_BRICK));
+  return { seconds: billableSeconds, fee };
 }

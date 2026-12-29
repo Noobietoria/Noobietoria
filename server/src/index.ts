@@ -62,7 +62,7 @@ function credentials(body: Record<string, unknown>) {
   const email = str(body, "email", 254).trim().toLowerCase();
   const password = str(body, "password", 128);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw badInput("Email không hợp lệ.");
-  if (password.length < 6) throw badInput("Mật khẩu phải có ít nhất 6 ký tự.");
+  if (password.length < 12) throw badInput("Mật khẩu phải có ít nhất 12 ký tự.");
   return { email, password };
 }
 
@@ -76,14 +76,26 @@ async function authenticate(request: Request, env: Env) {
   const claims = header.startsWith("Bearer ")
     ? await verifyToken<{ sub: string; sid: string }>(header.slice(7), env.TOKEN_SECRET)
     : null;
-  if (!claims) throw new HttpError(401, "unauthorized", "Bạn cần đăng nhập.");
+  if (!claims || !(await env.ACCOUNTS.get(env.ACCOUNTS.idFromName("global")).isSessionActive(claims.sub, claims.sid)))
+    throw new HttpError(401, "unauthorized", "Bạn cần đăng nhập.");
   return claims;
 }
 
-async function requireGameServer(request: Request, env: Env) {
-  if (!env.SERVER_KEY || env.SERVER_KEY.length < 32) throw new Error("SERVER_KEY chưa cấu hình");
-  if (!(await safeEqual(request.headers.get("X-Server-Key") ?? "", env.SERVER_KEY)))
-    throw new HttpError(401, "unauthorized", "Sai khoá máy chủ.");
+async function requireGameServer(request: Request, env: Env): Promise<string> {
+  const serverId = request.headers.get("X-Server-Id") ?? "";
+  let instanceKeys: Record<string, unknown>;
+  try {
+    instanceKeys = JSON.parse(env.SERVER_INSTANCE_KEYS) as Record<string, unknown>;
+  } catch {
+    throw new Error("SERVER_INSTANCE_KEYS phải là JSON hợp lệ");
+  }
+  const expected = instanceKeys[serverId];
+  if (!serverId || typeof expected !== "string" || expected.length < 32
+    || !(await safeEqual(request.headers.get("X-Server-Key") ?? "", expected)))
+    throw new HttpError(401, "unauthorized", "Sai định danh hoặc khóa riêng của game server.");
+  if (Object.entries(instanceKeys).some(([id, key]) => id !== serverId && key === expected))
+    throw new Error("SERVER_INSTANCE_KEYS phải dùng khóa riêng biệt cho mỗi game server");
+  return serverId;
 }
 
 async function requireAdmin(request: Request, env: Env) {
@@ -108,7 +120,7 @@ function cryptoInfo(env: Env) {
   };
 }
 
-/** Chặn nội dung vi phạm bằng OpenAI Moderation (khi có OPENAI_API_KEY). */
+/** Chặn nội dung vi phạm; bộ lọc không sẵn sàng cũng đồng nghĩa từ chối nội dung. */
 async function moderateOrThrow(env: Env, texts: unknown[]) {
   const joined = texts.filter((t): t is string => typeof t === "string" && t.trim() !== "").join("\n");
   if (!joined) return;
@@ -196,15 +208,8 @@ async function route(request: Request, env: Env): Promise<Response> {
   // Chứng chỉ DTLS dùng chung cho mọi game (game server công bố ngay khi khởi động).
   const tlsStore = () => matchmaker("__tls");
   const worldServices = (worldId: string) => env.WORLD_SERVICES.get(env.WORLD_SERVICES.idFromName(worldId));
-  // IP người gọi: ưu tiên header cấu hình, rồi header chuẩn của proxy/Cloudflare.
-  const ip = () => {
-    const raw = (env.IP_HEADER ? request.headers.get(env.IP_HEADER) : null)
-      || request.headers.get("CF-Connecting-IP")
-      || request.headers.get("X-Real-IP")
-      || (request.headers.get("X-Forwarded-For") ?? "").split(",")[0]
-      || "";
-    return raw.trim().slice(0, 64);
-  };
+  // Cloudflare ghi đè header này ở edge; không tin X-Forwarded-For do caller gửi.
+  const ip = () => (request.headers.get("CF-Connecting-IP") ?? "").trim().slice(0, 64);
 
   const hubCall = (me: string, op: string, args: Record<string, unknown>) =>
     (accounts() as unknown as { hub: (me: string, op: string, args: Record<string, unknown>) => Promise<Result<unknown>> }).hub(me, op, args);
@@ -232,14 +237,15 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (worldService) {
     const user = await authenticate(request, env);
     const worldId = worldService[1]!;
+    if (!WORLD_ID.test(worldId)) throw new HttpError(404, "not_found", "Không tìm thấy thế giới.");
+    if (!(await accounts().allowRequest(`world-service-user:${user.sub}`, 120, 60_000))
+      || (ip() && !(await accounts().allowRequest(`world-service-ip:${ip()}`, 300, 60_000))))
+      throw new HttpError(429, "rate_limited", "Bạn gọi dịch vụ thế giới quá nhanh.");
     // Danh tính gọi service lấy từ token, không tin args.username do client tự khai.
     const profile = unwrap(await accounts().getProfile(user.sub));
-    let isOwner = false;
-    if (WORLD_ID.test(worldId)) {
-      const check = unwrap(await hubCall(user.sub, "world.check", { id: worldId })) as { mine?: boolean };
-      isOwner = check.mine === true;
-    }
-    const body = await readBody(request, 256_000);
+    const check = unwrap(await hubCall(user.sub, "world.check", { id: worldId })) as { mine?: boolean };
+    const isOwner = check.mine === true;
+    const body = await readBody(request, 32_000);
     const service = str(body, "service", 40);
     const op = str(body, "op", 40);
     const args = typeof body.args === "object" && body.args !== null && !Array.isArray(body.args)
@@ -285,7 +291,6 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!identifier || identifier.length > 254) throw badInput("Hãy nhập email hoặc tên người chơi.");
       if (!identifier.includes("@") && !/^[a-z0-9_]{3,20}$/.test(identifier))
         throw badInput("Tên người chơi dài 3-20 ký tự, chỉ gồm chữ không dấu, số và _.");
-      if (password.length < 6) throw badInput("Mật khẩu phải có ít nhất 6 ký tự.");
       return sessionResponse(env, unwrap(await accounts().login(identifier, password, ip())));
     }
     case "POST /v1/auth/refresh": {
@@ -328,7 +333,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json({ games: GAMES });
 
     case "POST /v1/moderation": {
-      // Client gọi trước khi gửi chat/nội dung; không có OPENAI_API_KEY thì bỏ qua.
+      // Client kiểm tra nội dung trước khi gửi; thiếu bộ lọc thì endpoint từ chối.
       const user = await authenticate(request, env);
       // Giới hạn theo người dùng để tránh đốt tiền API Moderation.
       if (!(await accounts().allowRequest(`moderation:${user.sub}`, 60, 600_000)))
@@ -338,10 +343,12 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
 
     case "POST /v1/server/tickets/verify": {
-      await requireGameServer(request, env);
+      const authenticatedServer = await requireGameServer(request, env);
       const body = await readBody(request);
       const ticket = str(body, "ticket", 1024);
       const serverId = str(body, "serverId", 64);
+      if (serverId !== authenticatedServer)
+        throw new HttpError(403, "server_identity_mismatch", "Game server không được cập nhật instance khác.");
       const claims = await verifyToken<{
         sub: string;
         game: string;
@@ -349,7 +356,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         jti: string;
         server: string;
       }>(ticket, env.TICKET_SECRET);
-      if (!claims || claims.server !== serverId
+      if (!claims || claims.server !== serverId || serverId !== authenticatedServer
         || !(await serverRegistry().redeem(claims.sub, claims.jti, serverId)))
         throw new HttpError(401, "bad_ticket", "Vé không hợp lệ, đã hết hạn hoặc đã dùng.");
       const profile = unwrap(await accounts().getProfile(claims.sub));
@@ -357,10 +364,11 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json({ gameId: claims.game, roomId: claims.room, profile, world });
     }
     case "POST /v1/server/register": {
-      await requireGameServer(request, env);
+      const authenticatedServer = await requireGameServer(request, env);
       const body = await readBody(request, 16_000);
       const id = str(body, "serverId", 64);
-      if (!/^[A-Za-z0-9._-]+$/.test(id)) throw badInput("Mã game server không hợp lệ.");
+      if (id !== authenticatedServer || !/^[A-Za-z0-9._-]+$/.test(id))
+        throw badInput("Mã game server không hợp lệ hoặc không khớp định danh đã xác thực.");
       const suppliedHost = typeof body.host === "string" ? body.host.trim() : "";
       const host = suppliedHost || env.GAME_SERVER_HOST;
       const port = body.port;
@@ -392,7 +400,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json(await moderateText(env, text));
     }
     case "POST /v1/server/heartbeat": {
-      await requireGameServer(request, env);
+      const authenticatedServer = await requireGameServer(request, env);
       const body = await readBody(request, 16000);
       const gameId = str(body, "gameId", 40);
       const game = findGame(gameId) ?? (WORLD_ID.test(gameId) ? { maxPlayers: WORLD_PLAYERS } : undefined);

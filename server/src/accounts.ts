@@ -7,8 +7,6 @@ import { type Env, type Result, fail, ok } from "./env";
 
 const SESSION_TTL = 30 * 24 * 3600_000;
 const HANDOFF_TTL = 60_000;
-/** Client mất mạng ngay sau khi server xoay token vẫn được dùng lại token cũ trong khoảng này. */
-const ROTATION_GRACE = 60_000;
 
 export interface Profile {
   id: string;
@@ -68,6 +66,11 @@ export class AccountsDO extends DurableObject<Env> {
         rotated_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS used_refresh_tokens (
+        session_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        PRIMARY KEY (session_id, token_hash)
+      );
       CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
       CREATE TABLE IF NOT EXISTS handoffs (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL);
@@ -120,11 +123,19 @@ export class AccountsDO extends DurableObject<Env> {
     return this.allow(key, max, windowMs);
   }
 
+  async isSessionActive(userId: string, sessionId: string): Promise<boolean> {
+    return !!this.first(
+      "SELECT 1 AS x FROM sessions WHERE id = ? AND user_id = ? AND expires_at > ?",
+      sessionId, userId, Date.now(),
+    );
+  }
+
   private async openSession(user: UserRow): Promise<Result<Session>> {
     const sessionId = randomToken(16);
     const secret = randomToken();
     const hash = await sha256(secret);
     const now = Date.now();
+    this.sql.exec("DELETE FROM used_refresh_tokens WHERE session_id IN (SELECT id FROM sessions WHERE expires_at <= ?)", now);
     this.sql.exec("DELETE FROM sessions WHERE expires_at <= ?", now);
     this.sql.exec(
       "INSERT INTO sessions (id, user_id, current_hash, prev_hash, rotated_at, expires_at) VALUES (?, ?, ?, NULL, ?, ?)",
@@ -139,10 +150,8 @@ export class AccountsDO extends DurableObject<Env> {
     const hash = await hashPassword(password, salt);
     const id = crypto.randomUUID();
     // Kiểm tra trùng và chèn liền nhau, không có await xen giữa.
-    if (this.first("SELECT 1 AS x FROM users WHERE email = ?", email))
-      return fail(409, "email_taken", "Email này đã được đăng ký.");
-    if (this.first("SELECT 1 AS x FROM users WHERE username = ?", username))
-      return fail(409, "username_taken", "Tên người chơi này đã có người dùng.");
+    if (this.first("SELECT 1 AS x FROM users WHERE email = ? OR username = ?", email, username))
+      return fail(409, "account_unavailable", "Email hoặc tên người chơi đã được sử dụng.");
     this.sql.exec(
       "INSERT INTO users (id, email, username, display_name, salt, hash, avatar, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       id, email, username, username, salt, hash, JSON.stringify(defaultAvatar()), Date.now(),
@@ -181,14 +190,19 @@ export class AccountsDO extends DurableObject<Env> {
     if (!s || s.expires_at <= now) return expired;
     if (safeEqualSync(hash, s.current_hash)) {
       this.sql.exec(
+        "INSERT OR IGNORE INTO used_refresh_tokens (session_id, token_hash) VALUES (?, ?)",
+        sessionId, s.current_hash,
+      );
+      this.sql.exec(
         "UPDATE sessions SET current_hash = ?, prev_hash = ?, rotated_at = ?, expires_at = ? WHERE id = ?",
         nextHash, hash, now, now + SESSION_TTL, sessionId,
       );
-    } else if (s.prev_hash !== null && safeEqualSync(hash, s.prev_hash) && now - s.rotated_at < ROTATION_GRACE) {
-      this.sql.exec("UPDATE sessions SET current_hash = ? WHERE id = ?", nextHash, sessionId);
     } else {
-      // Token cũ bị dùng lại sau thời gian ân hạn: coi như bị đánh cắp, huỷ phiên.
-      if (s.prev_hash !== null && safeEqualSync(hash, s.prev_hash)) this.sql.exec("DELETE FROM sessions WHERE id = ?", sessionId);
+      // Reuse of any rotated token is treated as compromise and revokes the session.
+      if (this.first("SELECT 1 AS x FROM used_refresh_tokens WHERE session_id = ? AND token_hash = ?", sessionId, hash)) {
+        this.sql.exec("DELETE FROM sessions WHERE id = ?", sessionId);
+        this.sql.exec("DELETE FROM used_refresh_tokens WHERE session_id = ?", sessionId);
+      }
       return expired;
     }
     const user = this.first<UserRow>("SELECT * FROM users WHERE id = ?", s.user_id);
@@ -201,6 +215,7 @@ export class AccountsDO extends DurableObject<Env> {
     if (!sessionId || !secret) return;
     const hash = await sha256(secret);
     this.sql.exec("DELETE FROM sessions WHERE id = ? AND (current_hash = ? OR prev_hash = ?)", sessionId, hash, hash);
+    this.sql.exec("DELETE FROM used_refresh_tokens WHERE session_id = ?", sessionId);
   }
 
   async createHandoff(userId: string, sessionId: string): Promise<Result<{ code: string; expiresIn: number }>> {

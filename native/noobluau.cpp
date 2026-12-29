@@ -23,8 +23,11 @@ struct Vm
     size_t used = 0, limit = 0;
     std::chrono::steady_clock::time_point deadline;
     int dispatch = LUA_NOREF, spawn = LUA_NOREF;
+    int dispatchDepth = 0;
     std::string error;
 };
+
+static constexpr int MaxDispatchDepth = 16;
 
 static void* alloc(void* ud, void* ptr, size_t osize, size_t nsize)
 {
@@ -156,11 +159,21 @@ API int nl_run(Vm* vm, const char* name, const char* source, int length, const c
 
 API int nl_dispatch(Vm* vm, const char* message, int length, int ms)
 {
+    if (vm->dispatchDepth >= MaxDispatchDepth)
+    {
+        vm->error = "dispatch Luau lồng nhau vượt giới hạn";
+        return 0;
+    }
+
     lua_State* L = vm->L;
     lua_getref(L, vm->dispatch);
     lua_pushlstring(L, message, size_t(length));
-    budget(vm, ms);
-    return lua_pcall(L, 1, 0, 0) == 0 || fail(vm, L);
+    if (vm->dispatchDepth == 0)
+        budget(vm, ms);
+    ++vm->dispatchDepth;
+    const bool ok = lua_pcall(L, 1, 0, 0) == 0 || fail(vm, L);
+    --vm->dispatchDepth;
+    return ok;
 }
 
 API void nl_close(Vm* vm)

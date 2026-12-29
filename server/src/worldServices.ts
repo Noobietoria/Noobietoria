@@ -43,7 +43,7 @@ const READ_OPS = new Set([
 
 /** Op làm thay đổi dữ liệu dùng chung của cả thế giới: chỉ chủ thế giới được gọi. */
 const OWNER_OPS = new Set([
-  "DataStoreService:set", "DataStoreService:delete",
+  "DataStoreService:set", "DataStoreService:get", "DataStoreService:keys", "DataStoreService:delete",
   "LeaderboardService:createBoard", "LeaderboardService:deleteBoard", "LeaderboardService:reset",
   "BadgeService:register", "BadgeService:unregister",
   "AchievementService:register", "AchievementService:unregister",
@@ -53,6 +53,7 @@ const OWNER_OPS = new Set([
   "PassService:register", "PassService:unregister",
   "CraftingService:register", "CraftingService:unregister",
   "AnalyticsService:setCounter", "AnalyticsService:incCounter", "AnalyticsService:clearEvents",
+  "AnalyticsService:getEvents",
   "SpawnService:set", "SpawnService:delete",
   "TeleportService:register", "TeleportService:unregister",
   "DialogueService:register", "DialogueService:unregister",
@@ -60,6 +61,23 @@ const OWNER_OPS = new Set([
   "ChatService:createChannel", "ChatService:deleteChannel", "ChatService:setFilter", "ChatService:mute", "ChatService:unmute",
   "MatchmakingService:createQueue", "MatchmakingService:deleteQueue", "MatchmakingService:createRoom", "MatchmakingService:closeRoom",
   "GameMeta:addUpdate",
+]);
+
+/** Until Luau gameplay executes on a trusted game server, clients cannot mutate game economy state. */
+const SERVER_ONLY_OPS = new Set([
+  "CurrencyService:setBalance", "CurrencyService:add", "CurrencyService:deduct", "CurrencyService:transfer",
+  "InventoryService:addItem", "InventoryService:removeItem", "InventoryService:clear", "InventoryService:transfer",
+  "LeaderboardService:setScore", "LeaderboardService:addScore",
+  "BadgeService:award", "BadgeService:revoke",
+  "AchievementService:setProgress", "AchievementService:unlock",
+  "QuestService:assign", "QuestService:unassign", "QuestService:setProgress", "QuestService:complete",
+  "RewardService:claimDaily", "RewardService:redeemCode",
+  "PurchaseService:createOrder", "PurchaseService:confirmOrder", "PurchaseService:cancelOrder", "PurchaseService:refund",
+  "MarketplaceService:listItem", "MarketplaceService:delist", "MarketplaceService:buy",
+  "PassService:grant", "PassService:revoke",
+  "CraftingService:craft",
+  "TradingService:create", "TradingService:setOffer", "TradingService:confirm", "TradingService:cancel", "TradingService:decline",
+  "MailService:claim",
 ]);
 
 const num = (v: unknown, fallback = 0) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
@@ -71,6 +89,17 @@ const parseJson = (v: SqlStorageValue | undefined, fallback: unknown = null) => 
   if (typeof v !== "string") return fallback;
   try { return JSON.parse(v); } catch { return fallback; }
 };
+function boundedArgs(value: unknown, depth = 0): boolean {
+  if (depth > 8) return false;
+  if (typeof value === "string") return value.length <= 1000;
+  if (typeof value === "number") return Number.isFinite(value) && Math.abs(value) <= 1_000_000_000_000;
+  if (Array.isArray(value)) return value.length <= 100 && value.every((item) => boundedArgs(item, depth + 1));
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value);
+    return entries.length <= 100 && entries.every(([key, item]) => key.length <= 100 && boundedArgs(item, depth + 1));
+  }
+  return value === null || typeof value === "boolean";
+}
 
 /**
  * Một Durable Object (SQLite) cho mỗi thế giới: lưu trữ bền vững toàn bộ Service
@@ -158,6 +187,14 @@ export class WorldServicesDO extends DurableObject<Env> {
     const a = obj(rawArgs);
     const me = caller.username;
     const key = `${service}:${op}`;
+    if (!boundedArgs(a) || jsonStr(a).length > 16_000)
+      return fail(400, "bad_input", "Tham số service vượt giới hạn kích thước.");
+    if (!this.allow(`call:${caller.userId}`, 120, 60_000, Date.now()))
+      return fail(429, "rate_limited", "Bạn gọi service quá nhanh.");
+    if (!READ_OPS.has(key) && !this.allow(`write:${caller.userId}`, 40, 60_000, Date.now()))
+      return fail(429, "rate_limited", "Bạn thay đổi dữ liệu game quá nhanh.");
+    if (SERVER_ONLY_OPS.has(key))
+      return fail(403, "server_authoritative", "Thao tác kinh tế đang tắt cho client cho đến khi có runtime Luau phía game server.");
     if (OWNER_OPS.has(key) && !caller.isOwner)
       return fail(403, "forbidden", "Chỉ chủ thế giới mới được làm việc đó.");
     if (SELF_OPS.has(key)) a.username = me;
@@ -206,6 +243,9 @@ export class WorldServicesDO extends DurableObject<Env> {
     switch (op) {
       case "set":
         if (!k) return fail(400, "bad_key", "Key không hợp lệ.");
+        if (!this.first("SELECT 1 AS x FROM kv_store WHERE store = ? AND k = ?", store, k)
+          && (this.first<{ count: number }>("SELECT COUNT(*) AS count FROM kv_store WHERE store = ?", store)?.count ?? 0) >= 1000)
+          return fail(409, "store_limit", "Kho dữ liệu đã đạt giới hạn 1000 khóa.");
         this.run("INSERT INTO kv_store (store, k, v, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(store, k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at", store, k, jsonStr(a.value), now);
         return ok(true);
       case "get": {
@@ -257,7 +297,7 @@ export class WorldServicesDO extends DurableObject<Env> {
   }
 
   private inventory(op: string, a: Record<string, unknown>): Result<unknown> {
-    const u = str(a.username), id = str(a.itemId), qty = Math.max(1, Math.floor(num(a.quantity, 1)));
+    const u = str(a.username), id = str(a.itemId), qty = Math.min(1000, Math.max(1, Math.floor(num(a.quantity, 1))));
     const getRow = (user: string, item: string) =>
       this.first<{ quantity: number; metadata: string | null }>("SELECT quantity, metadata FROM inventory WHERE username = ? AND item_id = ?", user, item);
     switch (op) {
@@ -269,6 +309,8 @@ export class WorldServicesDO extends DurableObject<Env> {
       }
       case "addItem": {
         const cur = getRow(u, id);
+        if (!cur && (this.first<{ count: number }>("SELECT COUNT(*) AS count FROM inventory WHERE username=?", u)?.count ?? 0) >= 500)
+          return fail(409, "inventory_limit", "Kho đồ đã đạt giới hạn 500 loại vật phẩm.");
         const nextQty = (cur?.quantity ?? 0) + qty;
         const meta = a.metadata !== undefined ? jsonStr(a.metadata) : cur?.metadata ?? null;
         this.run("INSERT INTO inventory (username, item_id, quantity, metadata) VALUES (?, ?, ?, ?) ON CONFLICT(username, item_id) DO UPDATE SET quantity = excluded.quantity, metadata = excluded.metadata", u, id, nextQty, meta);
@@ -298,9 +340,12 @@ export class WorldServicesDO extends DurableObject<Env> {
   }
 
   private leaderboard(op: string, a: Record<string, unknown>): Result<unknown> {
-    const board = str(a.board), u = str(a.username);
+    const board = str(a.board).slice(0, 64), u = str(a.username);
     switch (op) {
       case "createBoard":
+        if (!this.first("SELECT 1 AS x FROM leaderboards WHERE name = ?", board)
+          && (this.first<{ count: number }>("SELECT COUNT(*) AS count FROM leaderboards")?.count ?? 0) >= 200)
+          return fail(409, "leaderboard_limit", "Thế giới đã đạt giới hạn 200 bảng xếp hạng.");
         this.run("INSERT INTO leaderboards (name, sort_order) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET sort_order = excluded.sort_order", board, str(a.order, "Descending"));
         return ok(true);
       case "deleteBoard":
@@ -308,12 +353,18 @@ export class WorldServicesDO extends DurableObject<Env> {
         this.run("DELETE FROM leaderboard_scores WHERE board = ?", board);
         return ok(true);
       case "setScore":
+        if (!this.first("SELECT 1 AS x FROM leaderboards WHERE name = ?", board)
+          && (this.first<{ count: number }>("SELECT COUNT(*) AS count FROM leaderboards")?.count ?? 0) >= 200)
+          return fail(409, "leaderboard_limit", "Thế giới đã đạt giới hạn 200 bảng xếp hạng.");
         this.run("INSERT INTO leaderboards (name, sort_order) VALUES (?, 'Descending') ON CONFLICT DO NOTHING", board);
         this.run("INSERT INTO leaderboard_scores (board, username, score) VALUES (?, ?, ?) ON CONFLICT(board, username) DO UPDATE SET score = excluded.score", board, u, num(a.score));
         return ok(true);
       case "getScore":
         return ok(this.first<{ score: number }>("SELECT score FROM leaderboard_scores WHERE board = ? AND username = ?", board, u)?.score ?? 0);
       case "addScore": {
+        if (!this.first("SELECT 1 AS x FROM leaderboards WHERE name = ?", board)
+          && (this.first<{ count: number }>("SELECT COUNT(*) AS count FROM leaderboards")?.count ?? 0) >= 200)
+          return fail(409, "leaderboard_limit", "Thế giới đã đạt giới hạn 200 bảng xếp hạng.");
         const cur = this.first<{ score: number }>("SELECT score FROM leaderboard_scores WHERE board = ? AND username = ?", board, u)?.score ?? 0;
         const next = cur + num(a.delta);
         this.run("INSERT INTO leaderboards (name, sort_order) VALUES (?, 'Descending') ON CONFLICT DO NOTHING", board);
@@ -577,7 +628,9 @@ export class WorldServicesDO extends DurableObject<Env> {
             const itemId = str(e?.itemId);
             const qty = Math.floor(num(e?.quantity, 1));
             if (!itemId || qty < 1) return fail(400, "bad_offer", "Offer trong giao dịch không hợp lệ.");
-            moves.push({ from: user, to: other, itemId, qty });
+            const existing = moves.find((move) => move.from === user && move.itemId === itemId);
+            if (existing) existing.qty += qty;
+            else moves.push({ from: user, to: other, itemId, qty });
           }
         }
         for (const m of moves) {
@@ -687,12 +740,14 @@ export class WorldServicesDO extends DurableObject<Env> {
       case "trackEvent":
       case "trackError": {
         const user = str(a.username);
-        if (!this.allow(`analytics:${user}`, 120, 60_000, now))
+        if (!this.allow(`analytics:${user}`, 30, 60_000, now))
           return fail(429, "rate_limited", "Bạn gửi sự kiện quá nhanh.");
         const props = jsonStr(a.props ?? null);
         if (props.length > 4000) return fail(400, "bad_input", "Thuộc tính sự kiện quá lớn (tối đa 4000 ký tự).");
         const name = op === "trackEvent" ? str(a.name) : str(a.message);
+        if (!name || name.length > 120) return fail(400, "bad_input", "Tên sự kiện phải từ 1 đến 120 ký tự.");
         this.run("INSERT INTO analytics_events (name, kind, username, props, at) VALUES (?, ?, ?, ?, ?)", name, op === "trackEvent" ? "event" : "error", user, props, now);
+        this.run("DELETE FROM analytics_events WHERE id NOT IN (SELECT id FROM analytics_events ORDER BY id DESC LIMIT 10000)");
         return ok(true);
       }
       case "setCounter": this.run("INSERT INTO analytics_counters (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", str(a.metric), num(a.value)); return ok(true);

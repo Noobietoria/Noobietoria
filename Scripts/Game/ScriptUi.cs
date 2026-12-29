@@ -21,7 +21,7 @@ public static class ScriptUi
         {
             "TextLabel" => new Label { Text = text },
             "TextButton" or "ImageButton" => new Button { Text = text },
-            "TextBox" => new LineEdit { Text = text, PlaceholderText = placeholder },
+            "TextBox" => new LineEdit { Text = text, PlaceholderText = placeholder, Editable = false },
             "ScrollingFrame" => new ScrollContainer(),
             "ImageLabel" => new TextureRect(),
             _ => new PanelContainer(),

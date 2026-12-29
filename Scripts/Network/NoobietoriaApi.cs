@@ -27,8 +27,9 @@ public sealed class NoobietoriaApi : IDisposable
         };
     }
 
-    /// <summary>Chỉ game server đặt; gửi qua header X-Server-Key.</summary>
+    /// <summary>Chỉ game server đặt; key và ID được gửi qua các header riêng của instance.</summary>
     public string? ServerKey { get; init; }
+    public string? ServerId { get; init; }
 
     public Task<T> GetAsync<T>(string path, string? token = null, CancellationToken ct = default) =>
         SendAsync<T>(HttpMethod.Get, path, null, token, ct);
@@ -85,7 +86,10 @@ public sealed class NoobietoriaApi : IDisposable
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         if (ServerKey != null)
+        {
             request.Headers.Add("X-Server-Key", ServerKey);
+            if (ServerId != null) request.Headers.Add("X-Server-Id", ServerId);
+        }
 
         int status;
         string text;

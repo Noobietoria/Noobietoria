@@ -1,9 +1,11 @@
-// Ví, shop, bạn bè, guild, thế giới. Chạy:  SERVER_KEY=... ADMIN_KEY=... node test/hub.mjs
+// Ví, shop, bạn bè, guild, thế giới. Chạy: SERVER_INSTANCE_KEYS=... ADMIN_KEY=... node test/hub.mjs
 import assert from "node:assert/strict";
 
 const API = process.env.API ?? "http://127.0.0.1:8787";
-const { SERVER_KEY, ADMIN_KEY } = process.env;
-assert.ok(SERVER_KEY && ADMIN_KEY, "Cần SERVER_KEY và ADMIN_KEY");
+const { SERVER_INSTANCE_KEYS: keysJson, ADMIN_KEY } = process.env;
+const SERVER_INSTANCE_KEYS = JSON.parse(keysJson ?? "{}");
+const SERVER_ID = "hub-test";
+assert.ok(SERVER_INSTANCE_KEYS[SERVER_ID] && ADMIN_KEY, "Cần khóa riêng hub-test và ADMIN_KEY");
 
 async function expect(status, method, path, { body, token, headers = {} } = {}) {
   const res = await fetch(API + path, {
@@ -20,7 +22,7 @@ async function expect(status, method, path, { body, token, headers = {} } = {}) 
 const admin = { "X-Admin-Key": ADMIN_KEY };
 const id = Date.now().toString(36);
 const user = async (n) => (await expect(201, "POST", "/v1/auth/register",
-  { body: { email: `${n}${id}@ex.com`, username: `${n}_${id}`, password: "matkhau123" } }));
+  { body: { email: `${n}${id}@ex.com`, username: `${n}_${id}`, password: "matkhau12345" } }));
 const a = await user("a"), b = await user("b");
 const A = { token: a.accessToken }, B = { token: b.accessToken };
 
@@ -47,9 +49,9 @@ await expect(402, "POST", "/v1/shop", { ...B, body: upload("clothing", "shirt", 
 await expect(400, "POST", "/v1/shop", { ...A, body: upload("clothing", "shirt", Buffer.from("not a png")) });
 const shirt = await expect(200, "POST", "/v1/shop", { ...A, body: upload("clothing", "shirt", png) });
 assert.equal(shirt.fee, 15);
-assert.equal((await expect(200, "POST", "/v1/shop", { ...A, body: upload("audio", "", wav(20)) })).fee, 1);
-assert.equal((await expect(200, "POST", "/v1/shop", { ...A, body: upload("audio", "", wav(41)) })).fee, 3);
-assert.equal((await expect(200, "GET", "/v1/wallet", A)).bricks, 100 - 15 - 1 - 3);
+assert.equal((await expect(200, "POST", "/v1/shop", { ...A, body: upload("audio", "", wav(20)) })).fee, 5);
+assert.equal((await expect(200, "POST", "/v1/shop", { ...A, body: upload("audio", "", wav(41)) })).fee, 9);
+assert.equal((await expect(200, "GET", "/v1/wallet", A)).bricks, 100 - 15 - 5 - 9);
 assert.deepEqual(await expect(200, "GET", `/v1/assets/${shirt.id}`, A), png);
 await expect(400, "PATCH", "/v1/me", { ...B, body: { avatar: { shirt: shirt.id } } });
 await expect(402, "POST", `/v1/shop/${shirt.id}/buy`, { ...B, body: { price: 10 } });
@@ -58,7 +60,7 @@ await expect(200, "POST", `/v1/admin/orders/${o2.id}/confirm`, { headers: admin 
 await expect(409, "POST", `/v1/shop/${shirt.id}/buy`, { ...B, body: { price: 1 } });
 assert.equal((await expect(200, "POST", `/v1/shop/${shirt.id}/buy`, { ...B, body: { price: 10 } })).bricks, 10);
 await expect(409, "POST", `/v1/shop/${shirt.id}/buy`, { ...B, body: { price: 10 } });
-assert.equal((await expect(200, "GET", "/v1/wallet", A)).bricks, 81 + 7);
+assert.equal((await expect(200, "GET", "/v1/wallet", A)).bricks, 71 + 7);
 assert.equal((await expect(200, "PATCH", "/v1/me", { ...B, body: { avatar: { shirt: shirt.id } } })).avatar.shirt, shirt.id);
 await expect(400, "PATCH", "/v1/me", { ...B, body: { avatar: { pants: shirt.id } } });
 
@@ -100,12 +102,12 @@ await expect(404, "POST", "/v1/worlds", { ...B, body: { id: w.id, name: "Cướp
 await expect(200, "POST", "/v1/worlds", { ...A, body: { id: w.id, name: "Thử nghiệm", data, published: true } });
 await expect(404, "GET", `/v1/worlds/${w.id}`, B); // người khác không đọc được script
 await expect(204, "POST", "/v1/server/register", {
-  headers: { "X-Server-Key": SERVER_KEY },
-  body: { serverId: `hub-${id}`, host: "127.0.0.1", port: 7780, capacity: 200, cert: "", cn: "" },
+  headers: { "X-Server-Id": SERVER_ID, "X-Server-Key": SERVER_INSTANCE_KEYS[SERVER_ID] },
+  body: { serverId: SERVER_ID, host: "127.0.0.1", port: 7780, capacity: 200, cert: "", cn: "" },
 });
 const t = await expect(200, "POST", `/v1/games/${w.id}/join`, B);
 const v = await expect(200, "POST", "/v1/server/tickets/verify", {
-  headers: { "X-Server-Key": SERVER_KEY },
+  headers: { "X-Server-Id": SERVER_ID, "X-Server-Key": SERVER_INSTANCE_KEYS[SERVER_ID] },
   body: { ticket: t.ticket, serverId: t.server.id },
 });
 assert.equal(v.world.scripts[0].source, "print('hi')");

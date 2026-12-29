@@ -22,7 +22,6 @@
     { "tag": "v3", "new_sqlite_classes": ["ServerRegistryDO"] }
   ],
   "vars": {
-    "IP_HEADER": "CF-Connecting-IP",
     // Đặt host/port game server thật khi deploy (ví dụ qua wrangler.<env>.jsonc hoặc .dev.vars).
     "GAME_SERVER_HOST": "127.0.0.1",
     "GAME_SERVER_PORT": "7777",
@@ -30,7 +29,7 @@
     "SEPAY_BANK": "",
     "SEPAY_HOLDER": ""
   }
-  // Secrets (mỗi cái >= 32 ký tự): TOKEN_SECRET, TICKET_SECRET, SERVER_KEY
+  // Secrets: TOKEN_SECRET, TICKET_SECRET, SERVER_INSTANCE_KEYS (JSON map ID -> secret riêng >= 32 ký tự)
   // SePay (tuỳ chọn): secret SEPAY_WEBHOOK_KEY + điền SEPAY_ACC/SEPAY_BANK/SEPAY_HOLDER ở trên để nạp brick tự động.
   // Local: file .dev.vars. Production: npx wrangler secret put <TÊN>
 }

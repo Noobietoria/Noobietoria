@@ -102,11 +102,16 @@ public sealed class LuauRuntime : IDisposable
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _serviceReplies = new();
     private readonly HostFn _host; // giữ tham chiếu để GC không thu hồi delegate
     private IntPtr _vm;
+    private int _dispatchDepth;
+    private bool _abortDispatch;
+    private const int MaxHostDispatchDepth = 16;
+    private readonly bool _allowBackendServices;
 
-    public LuauRuntime(World world, string worldId = "default")
+    public LuauRuntime(World world, string worldId = "default", bool allowBackendServices = true)
     {
         _world = world;
         _worldId = worldId;
+        _allowBackendServices = allowBackendServices;
         _host = OnHost;
         if (Lib == IntPtr.Zero)
         {
@@ -283,9 +288,30 @@ public sealed class LuauRuntime : IDisposable
 
     private void Send(string json, int ms)
     {
+        if (_vm == IntPtr.Zero || ReadyOf(_vm) == 0) return;
+        if (_dispatchDepth >= MaxHostDispatchDepth)
+        {
+            _abortDispatch = true;
+            ScriptError?.Invoke("Dừng script: yêu cầu host bị lồng quá sâu.");
+            return;
+        }
         var bytes = Encoding.UTF8.GetBytes(json);
-        if (DispatchOf(_vm, bytes, bytes.Length, ms) == 0)
-            ScriptError?.Invoke(Error());
+        _dispatchDepth++;
+        try
+        {
+            if (DispatchOf(_vm, bytes, bytes.Length, ms) == 0)
+                ScriptError?.Invoke(Error());
+        }
+        finally
+        {
+            _dispatchDepth--;
+            if (_dispatchDepth == 0 && _abortDispatch && _vm != IntPtr.Zero)
+            {
+                CloseOf(_vm);
+                _vm = IntPtr.Zero;
+                _abortDispatch = false;
+            }
+        }
     }
 
     private void Handle(string json)
@@ -541,6 +567,11 @@ public sealed class LuauRuntime : IDisposable
         var op = root.TryGetProperty("op", out var opEl) ? opEl.GetString() ?? "" : "";
         var argsJson = root.TryGetProperty("args", out var ar) ? ar.Clone() : default;
         if (reqId <= 0 || service == "" || op == "") return;
+        if (!_allowBackendServices)
+        {
+            _serviceReplies.Enqueue($"{{\"ev\":\"svc_reply\",\"reqId\":{reqId},\"ok\":false,\"error\":\"Service lưu trữ bị tắt trong playtest bản nháp.\"}}");
+            return;
+        }
         if (ApiClient.Instance == null || string.IsNullOrEmpty(_worldId))
         {
             // Trả lời lỗi ngay để script không bị treo mãi ở coroutine.yield().

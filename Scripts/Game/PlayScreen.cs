@@ -115,18 +115,18 @@ public partial class PlayScreen : Node
             Disconnected("Địa chỉ game server không hợp lệ.");
             return;
         }
-        // DTLS: game server luôn bật DTLS. API có chứng chỉ thì ghim đúng chứng chỉ đó
-        // (kiểm tra chuỗi, không kiểm tra tên miền) — trung gian không giả mạo được.
-        // API chưa có chứng chỉ thì vẫn dùng DTLS (mã hoá) nhưng không ghim.
-        var tls = TlsOptions.ClientUnsafe();
-        if (!string.IsNullOrEmpty(ticket.Server.Cert))
+        if (string.IsNullOrWhiteSpace(ticket.Server.Cert))
         {
-            var cert = new X509Certificate();
-            if (cert.LoadFromString(ticket.Server.Cert) == Error.Ok)
-                tls = TlsOptions.ClientUnsafe(cert);
-            else
-                GD.PushWarning("Chứng chỉ DTLS của game server không đọc được — kết nối DTLS không ghim.");
+            Disconnected("Game server chưa công bố chứng chỉ DTLS. Hãy thử lại sau.");
+            return;
         }
+        var cert = new X509Certificate();
+        if (cert.LoadFromString(ticket.Server.Cert) != Error.Ok)
+        {
+            Disconnected("Chứng chỉ DTLS của game server không hợp lệ.");
+            return;
+        }
+        var tls = TlsOptions.ClientUnsafe(cert);
         var tlsError = peer.Host.DtlsClientSetup(ticket.Server.Host, tls);
         if (tlsError != Error.Ok)
         {
@@ -230,14 +230,8 @@ public partial class PlayScreen : Node
     /// <summary>Hồi sinh nhân vật về điểm spawn (không rời phòng).</summary>
     private void Respawn()
     {
-        _position = _world.Spawn;
-        _vy = 0;
-        _onGround = false;
-        _sitting = false;
-        _climbing = false;
-        _swimming = false;
-        _me.StopEmote();
-        AddChat("Hệ thống", "Đã hồi sinh nhân vật.");
+        if (_connected)
+            _net.RpcId(1, Net.MethodName.RequestRespawn);
     }
 
     private bool MenuOpen => _escapeMenu != null && _escapeMenu.IsOpen;
@@ -423,9 +417,21 @@ public partial class PlayScreen : Node
         _debugPanel.MouseFilter = Control.MouseFilterEnum.Ignore;
         _debugPanel.Visible = false;
         Place(_debugPanel, Control.LayoutPreset.BottomLeft, Control.GrowDirection.End, Control.GrowDirection.Begin);
+
+        if (_world.Scripts is { Count: > 0 } || _world.Ui?.Any(item => item.Type == "TextBox") == true)
+        {
+            var warning = Md.Text("UI trong thế giới này không đáng tin cậy — không nhập mật khẩu hoặc thông tin riêng tư.",
+                Md.Type.BodySmall, Md.OnSurface, wrap: true);
+            warning.ZIndex = 4096;
+            var warningPanel = Md.Panel(warning, "Overlay");
+            warningPanel.ZIndex = 4096;
+            warningPanel.MouseFilter = Control.MouseFilterEnum.Ignore;
+            Place(warningPanel, Control.LayoutPreset.CenterBottom,
+                Control.GrowDirection.Both, Control.GrowDirection.Begin);
+        }
     }
 
-    /// <summary>Gửi chat: lọc bằng OpenAI Moderation trước (nếu server bật), rồi mới gửi lên phòng.</summary>
+    /// <summary>Gửi chat sau khi bộ lọc nội dung đã xác nhận cho phép.</summary>
     private async Task SendChatAsync(string text)
     {
         var clean = text.Trim();
@@ -435,15 +441,19 @@ public partial class PlayScreen : Node
         try
         {
             var moderation = await ApiClient.Instance.ModerateAsync(clean);
-            if (moderation.Flagged)
+            if (!moderation.Enabled || moderation.Flagged)
             {
-                if (IsInsideTree()) AddChat("Hệ thống", "Tin nhắn bị chặn bởi bộ lọc nội dung AI. Hãy sửa lại rồi gửi tiếp.");
+                var message = moderation.Enabled
+                    ? "Tin nhắn bị chặn bởi bộ lọc nội dung AI. Hãy sửa lại rồi gửi tiếp."
+                    : "Bộ lọc nội dung hiện không khả dụng. Hãy thử lại sau.";
+                if (IsInsideTree()) AddChat("Hệ thống", message);
                 return;
             }
         }
         catch (ApiException)
         {
-            // Không gọi được bộ lọc: vẫn cho gửi để chat không bị chết.
+            if (IsInsideTree()) AddChat("Hệ thống", "Không gửi được: bộ lọc nội dung hiện không khả dụng.");
+            return;
         }
         if (!_connected || !IsInsideTree()) return;
         _net.RpcId(1, Net.MethodName.Say, clean);

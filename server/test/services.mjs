@@ -8,7 +8,7 @@ const suffix = Math.random().toString(36).slice(2, 8);
 const reg = async (name) => {
   const r = await fetch(`${BASE}/v1/auth/register`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: `${name}-${suffix}@test.vn`, username: `${name}${suffix}`.slice(0, 20), password: "matkhau123" }),
+    body: JSON.stringify({ email: `${name}-${suffix}@test.vn`, username: `${name}${suffix}`.slice(0, 20), password: "matkhau12345" }),
   });
   if (r.status !== 201) throw new Error("register " + name + " " + r.status + ": " + await r.text());
   return (await r.json()).accessToken;
@@ -52,17 +52,30 @@ const pRes = await fetch(`${BASE}/v1/worlds`, {
 });
 if (pRes.status !== 200) throw new Error("world.publish " + pRes.status);
 
-// 2. Owner set balance cho chính mình (SELF op) -> OK
-let r = await svc(ownerTok, worldId, "CurrencyService", "setBalance", { username: `owner${suffix}`.slice(0, 20), currency: "Coin", amount: 100 });
-if (!r.ok) fail("owner setBalance self phải OK: " + r.status + " " + await r.text());
-let bal = (await r.json()).value;
-if (bal !== 100) fail("setBalance self trả sai: " + bal);
-
-// 3. Attacker tự khai username của owner để setBalance -> phải bị ép về danh tính thật
-r = await svc(atkTok, worldId, "CurrencyService", "setBalance", { username: `owner${suffix}`.slice(0, 20), currency: "Coin", amount: 999999 });
-if (!r.ok) fail("attacker setBalance với username giả phải trả 200 (được ép về chính attacker): " + r.status);
-const ownerBal = await svc(ownerTok, worldId, "CurrencyService", "getBalance", { username: `owner${suffix}`.slice(0, 20), currency: "Coin" });
-if ((await ownerBal.json()).value !== 100) fail("LỖ HỔNG: balance của owner bị người khác đổi!");
+// Client-side world scripts cannot mutate economy/inventory/trading state.
+const denied = async (label, tok, service, op, args) => {
+  const res = await svc(tok, worldId, service, op, args);
+  if (res.status !== 403) fail(`${label} phải bị chặn với 403, nhận: ${res.status} ${await res.text()}`);
+};
+await denied("owner setBalance", ownerTok, "CurrencyService", "setBalance", {
+  username: `owner${suffix}`.slice(0, 20), currency: "Coin", amount: 100,
+});
+await denied("attacker transfer", atkTok, "CurrencyService", "transfer", {
+  username: `owner${suffix}`.slice(0, 20), to: `owner${suffix}`.slice(0, 20), amount: 999999,
+});
+await denied("inventory add", ownerTok, "InventoryService", "addItem", {
+  username: `owner${suffix}`.slice(0, 20), itemId: "sword", quantity: 5,
+});
+await denied("trade create", ownerTok, "TradingService", "create", {
+  to: `attacker${suffix}`.slice(0, 20),
+});
+await denied("marketplace buy", atkTok, "MarketplaceService", "buy", {
+  username: `attacker${suffix}`.slice(0, 20), listingId: "listing-test", quantity: 1,
+});
+const ownerBal = await svc(ownerTok, worldId, "CurrencyService", "getBalance", {
+  username: `owner${suffix}`.slice(0, 20), currency: "Coin",
+});
+if (!ownerBal.ok || (await ownerBal.json()).value !== 0) fail("balance của owner bị thay đổi bởi thao tác client.");
 
 // 4. Attacker ban owner -> phải 403
 r = await svc(atkTok, worldId, "BanService", "ban", { username: `owner${suffix}`.slice(0, 20), reason: "hack", duration: -1 });
@@ -80,38 +93,24 @@ if (r.status !== 403) fail("attacker mute người khác phải 403, nhận: " +
 r = await svc(atkTok, worldId, "BanService", "isBanned", { username: `attacker${suffix}`.slice(0, 20) });
 if (!r.ok) fail("READ op isBanned phải OK: " + r.status);
 
-// 7. Leaderboard: attacker ghi điểm của chính mình OK, ghi hộ owner bị ép về attacker
-r = await svc(atkTok, worldId, "LeaderboardService", "setScore", { username: `owner${suffix}`.slice(0, 20), board: "win", score: 777 });
-const top = await svc(atkTok, worldId, "LeaderboardService", "getTop", { board: "win" });
-const names = JSON.stringify(await top.json());
-if (names.includes(`owner${suffix}`.slice(0, 20))) fail("LỖ HỔNG: attacker ghi được điểm vào tên owner trên bảng xếp hạng!");
+// Leaderboard and trading operations are also disabled for world clients.
+await denied("leaderboard setScore", atkTok, "LeaderboardService", "setScore", {
+  username: `owner${suffix}`.slice(0, 20), board: "win", score: 777,
+});
+const oversized = await svc(ownerTok, worldId, "DataStoreService", "set", {
+  store: "default", key: "oversized", value: "x".repeat(1001),
+});
+if (oversized.status !== 400) fail("giá trị DataStore quá lớn phải bị chặn, nhận: " + oversized.status);
+await denied("trade setOffer", atkTok, "TradingService", "setOffer", {
+  tradeId: "forged", offer: [{ itemId: "sword", quantity: 2 }, { itemId: "sword", quantity: 2 }],
+});
 
-// 8. Trading escrow: owner chuyển 2 item cho attacker qua trade, confirm đủ 2 bên phải chuyển đồ thật
-await svc(ownerTok, worldId, "InventoryService", "addItem", { username: `owner${suffix}`.slice(0, 20), itemId: "sword", quantity: 5 });
-r = await svc(ownerTok, worldId, "TradingService", "create", { to: `attacker${suffix}`.slice(0, 20) });
-if (!r.ok) fail("trade create phải OK: " + r.status + " " + await r.text());
-const tradeId = (await r.json()).value;
-await svc(ownerTok, worldId, "TradingService", "setOffer", { tradeId, offer: [{ itemId: "sword", quantity: 2 }] });
-await svc(atkTok, worldId, "TradingService", "setOffer", { tradeId, offer: [] });
-r = await svc(ownerTok, worldId, "TradingService", "confirm", { tradeId });
-if (!r.ok) fail("owner confirm phải OK: " + r.status);
-r = await svc(atkTok, worldId, "TradingService", "confirm", { tradeId });
-if (!r.ok) fail("attacker confirm phải OK: " + r.status);
-const inv = await svc(atkTok, worldId, "InventoryService", "getItemCount", { username: `attacker${suffix}`.slice(0, 20), itemId: "sword" });
-if ((await inv.json()).value !== 2) fail("escrow: attacker phải nhận 2 sword, nhận: " + (await inv.json()).value);
-
-// 9. Third party không được hủy trade của người khác
-r = await svc(atkTok, worldId, "TradingService", "create", { to: `owner${suffix}`.slice(0, 20) });
-const tid2 = (await r.json()).value;
-await svc(ownerTok, worldId, "TradingService", "setOffer", { tradeId: tid2, offer: [] });
-// attacker là participant của tid2 nên đăng ký attacker2 để test third party
+// Third parties cannot inspect a trade that does not belong to them.
+let r;
 const atk2Tok = await reg("intruder");
-r = await svc(atk2Tok, worldId, "TradingService", "cancel", { tradeId: tid2 });
-if (r.status !== 403) fail("third party cancel trade phải 403, nhận: " + r.status);
-
-// 10. getTrade / mail get / order get của người khác phải bị chặn
-r = await svc(atk2Tok, worldId, "TradingService", "getTrade", { tradeId });
-if (r.status !== 403) fail("third party getTrade phải 403, nhận: " + r.status);
+r = await svc(atk2Tok, worldId, "TradingService", "getTrade", { tradeId: "forged" });
+if (r.status !== 200 || (await r.json()).value !== null)
+  fail("getTrade không tồn tại phải trả rỗng, nhận: " + r.status);
 
 // Dọn tài khoản test khi có ADMIN_KEY.
 if (process.env.ADMIN_KEY) {

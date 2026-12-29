@@ -123,6 +123,7 @@ export function hub(sql: SqlStorage, me: string, op: string, a: Args): Result<un
       run("DELETE FROM ledger WHERE user_id = ?", uid);
       run("DELETE FROM orders WHERE user_id = ?", uid);
       run("DELETE FROM seen WHERE user_id = ?", uid);
+      run("DELETE FROM used_refresh_tokens WHERE session_id IN (SELECT id FROM sessions WHERE user_id = ?)", uid);
       run("DELETE FROM sessions WHERE user_id = ?", uid);
       run("DELETE FROM handoffs WHERE user_id = ?", uid);
       run("DELETE FROM users WHERE id = ?", uid);
@@ -138,12 +139,13 @@ export function hub(sql: SqlStorage, me: string, op: string, a: Args): Result<un
       if (one("SELECT 1 AS x FROM sepay_tx WHERE id = ?", txId as number)) return ok({ duplicate: true });
       run("INSERT INTO sepay_tx (id, order_id, at) VALUES (?, '', ?)", txId as number, Date.now());
       if (a.type !== "in") return ok({ matched: false });
-      const content = typeof a.content === "string" ? a.content.toUpperCase() : "";
+      const memo = typeof a.content === "string" ? a.content.trim().toUpperCase() : "";
+      const memoTokens = memo.match(/[A-Z0-9]+/g) ?? [];
+      if (memoTokens.length !== 1) return ok({ matched: false });
       const hits = all<{ id: string; user_id: string; bricks: number; vnd: number }>(
         "SELECT id, user_id, bricks, vnd FROM orders WHERE status = 'pending' ORDER BY at LIMIT 200")
-        .filter((o) => content.includes(o.id));
-      // Đúng tiền là chuẩn; chuyển thừa thì vẫn nạp (không nạp nếu chuyển thiếu).
-      const hit = hits.find((o) => o.vnd === amt) ?? hits.filter((o) => o.vnd < amt).sort((x, y) => y.vnd - x.vnd)[0];
+        .filter((o) => memoTokens[0] === o.id);
+      const hit = hits.find((o) => o.vnd === amt);
       if (!hit) return ok({ matched: false });
       run("UPDATE sepay_tx SET order_id = ? WHERE id = ?", hit.id, txId as number);
       run("UPDATE orders SET status = 'paid' WHERE id = ?", hit.id);
@@ -368,7 +370,7 @@ export function hub(sql: SqlStorage, me: string, op: string, a: Args): Result<un
     case "guild.vault.withdraw": {
       const mg = one<{ guild_id: string; rank: number }>("SELECT guild_id, rank FROM members WHERE user_id = ?", me);
       if (!mg) return fail(400, "no_guild", "Bạn chưa ở trong guild nào.");
-      if (mg.rank < 1) return fail(403, "forbidden", "Chỉ trưởng guild hoặc phó guild mới được rút kho.");
+      if (mg.rank < 2) return fail(403, "forbidden", "Chỉ trưởng guild mới được rút kho.");
       const bricks = a.bricks;
       if (!Number.isInteger(bricks) || (bricks as number) < 1 || (bricks as number) > 100_000) return bad("Số brick từ 1 đến 100000.");
       const vault = one<{ bricks: number }>("SELECT bricks FROM guild_vault WHERE guild_id = ?", mg.guild_id)?.bricks ?? 0;

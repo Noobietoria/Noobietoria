@@ -1,5 +1,5 @@
 # Tự host bằng workerd:  npm run serve:workerd
-# Cần các biến môi trường TOKEN_SECRET, TICKET_SECRET, SERVER_KEY.
+# Cần TOKEN_SECRET, TICKET_SECRET, SERVER_INSTANCE_KEYS (JSON ID -> khóa riêng).
 # workerd không có TLS ở cấu hình này: đặt sau reverse proxy HTTPS (Caddy, nginx).
 using Workerd = import "/workerd/workerd.capnp";
 
@@ -28,22 +28,20 @@ const api :Workerd.Worker = (
     (name = "WORLD_SERVICES", durableObjectNamespace = "WorldServicesDO"),
     (name = "TOKEN_SECRET", fromEnvironment = "TOKEN_SECRET"),
     (name = "TICKET_SECRET", fromEnvironment = "TICKET_SECRET"),
-    (name = "SERVER_KEY", fromEnvironment = "SERVER_KEY"),
+    (name = "SERVER_INSTANCE_KEYS", fromEnvironment = "SERVER_INSTANCE_KEYS"),
     (name = "ADMIN_KEY", fromEnvironment = "ADMIN_KEY"),
     # SePay (tuỳ chọn): điền acc/bank/holder thật để nạp brick tự động.
     (name = "SEPAY_WEBHOOK_KEY", fromEnvironment = "SEPAY_WEBHOOK_KEY"),
     (name = "SEPAY_ACC", text = ""),
     (name = "SEPAY_BANK", text = ""),
     (name = "SEPAY_HOLDER", text = ""),
-    # OpenAI Moderation (tuỳ chọn): đặt biến môi trường OPENAI_API_KEY để lọc nội dung bằng AI.
+    # Moderation fail-closed: cần OPENAI_API_KEY; có thể cấu hình URL riêng để test.
     (name = "OPENAI_API_KEY", fromEnvironment = "OPENAI_API_KEY"),
+    (name = "OPENAI_MODERATION_URL", fromEnvironment = "OPENAI_MODERATION_URL"),
     # Crypto (tuỳ chọn): đặt CRYPTO_USDT_ADDRESS, CRYPTO_NETWORK, CRYPTO_USDT_VND để nạp brick bằng USDT.
     (name = "CRYPTO_USDT_ADDRESS", fromEnvironment = "CRYPTO_USDT_ADDRESS"),
     (name = "CRYPTO_NETWORK", fromEnvironment = "CRYPTO_NETWORK"),
     (name = "CRYPTO_USDT_VND", fromEnvironment = "CRYPTO_USDT_VND"),
-    # Header chứa IP thật do reverse proxy ghi đè (ví dụ "X-Real-IP" hoặc "CF-Connecting-IP").
-    # Code cũng tự dò CF-Connecting-IP / X-Real-IP / X-Forwarded-For khi header này trống.
-    (name = "IP_HEADER", text = "X-Real-IP"),
     (name = "GAME_SERVER_HOST", text = "127.0.0.1"),
     (name = "GAME_SERVER_PORT", text = "7777"),
   ],

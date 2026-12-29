@@ -86,14 +86,11 @@ public partial class StudioPlaytestWindow : Window
     }
 
     /// <summary>
-    /// Id tạm cho bản nháp chưa lưu: ổn định theo người dùng + tên thế giới, để DataStore
-    /// trong Playtest không dùng chung một kho với bản nháp của người khác.
+    /// Id riêng cho cửa sổ playtest; bản nháp không ghi dữ liệu vào kho dùng chung.
     /// </summary>
     private static string DraftWorldId(string name)
     {
-        var user = SessionManager.Instance.Auth.Profile?.Username ?? "dev";
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(user + "|" + name));
-        return "draft-" + Convert.ToHexString(hash, 0, 6).ToLowerInvariant();
+        return "draft-" + Guid.NewGuid().ToString("N");
     }
 
     private void BuildWorld()
@@ -181,7 +178,7 @@ public partial class StudioPlaytestWindow : Window
             AddLog("Hệ thống", "Thiếu thư viện Luau (native/bin) nên script không chạy được.");
             return;
         }
-        var runtime = new LuauRuntime(_world, _worldId);
+        var runtime = new LuauRuntime(_world, _worldId, allowBackendServices: false);
         _runtime = runtime;
         runtime.Log += t => AddLog("Script", t);
         runtime.ScriptChat += t => AddLog("Chat", t);

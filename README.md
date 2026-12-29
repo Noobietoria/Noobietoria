@@ -102,7 +102,7 @@ npm run deploy   # Deploy to Cloudflare Workers
 Deploy the Worker with the `ServerRegistryDO` migration, then run one dedicated game-server process per public UDP endpoint. Each process needs a unique server ID; configure the public hostname/IP and UDP port that clients can reach:
 
 ```bash
-NOOBIETORIA_SERVER_KEY=<SERVER_KEY> \
+NOOBIETORIA_SERVER_INSTANCE_KEY=<INSTANCE_SECRET> \
 NOOBIETORIA_API_URL=https://api.example.com \
 NOOBIETORIA_SERVER_ID=us-east-1-01 \
 NOOBIETORIA_SERVER_HOST=games-east.example.com \
@@ -110,7 +110,15 @@ NOOBIETORIA_SERVER_CAPACITY=200 \
 godot --headless --path . -- --server --port=7777
 ```
 
-Set a distinct `NOOBIETORIA_SERVER_ID`, `NOOBIETORIA_SERVER_HOST`, and port for every process. `NOOBIETORIA_SERVER_CAPACITY` is the maximum concurrent players on that process (1–200). The server renews its registry lease every 30 seconds; servers that stop renewing are removed after 90 seconds. Rooms stay pinned to one server, and new rooms are assigned to a server with free capacity. `GAME_SERVER_HOST` and `GAME_SERVER_PORT` remain as the single-server fallback when the registry has no live servers. Allow the configured UDP port through the host firewall.
+Configure `SERVER_INSTANCE_KEYS` in the Worker as a JSON map from each instance ID to a distinct secret (at least 32 characters). Never reuse an instance secret:
+
+```bash
+npx wrangler secret put SERVER_INSTANCE_KEYS
+```
+
+Set `NOOBIETORIA_SERVER_INSTANCE_KEY` to the matching secret, and use distinct `NOOBIETORIA_SERVER_ID`, `NOOBIETORIA_SERVER_HOST`, and UDP port for every process. `NOOBIETORIA_SERVER_CAPACITY` is the maximum concurrent players on that process (1–200). The server renews its registry lease every 30 seconds; servers that stop renewing are removed after 90 seconds. Rooms stay pinned to one server, and new rooms are assigned to a server with free capacity. `GAME_SERVER_HOST` and `GAME_SERVER_PORT` are retained for the legacy single-server fallback. Allow the configured UDP port through the host firewall.
+
+Set `OPENAI_API_KEY` for moderation of chat and user-generated content. Moderation is fail-closed: submissions are rejected when the key is missing or the moderation API is unavailable. World scripts still execute on clients, so economy, inventory, trading, marketplace, and reward mutations are disabled through client service calls until trusted server-side Luau execution is available.
 
 #### Current platform gaps
 

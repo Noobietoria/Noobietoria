@@ -2,50 +2,36 @@ using Godot;
 using Noobietoria.Auth;
 using Noobietoria.Network;
 
-/// <summary>Autoload: giữ phiên đăng nhập và lưu refresh token xuống user://.</summary>
+/// <summary>Autoload: giữ phiên đăng nhập trong bộ nhớ của tiến trình.</summary>
 public partial class SessionManager : Node
 {
     public static SessionManager Instance { get; private set; } = null!;
 
     private AuthSession? _auth;
 
-    // Khởi tạo khi dùng lần đầu vì ApiClient được nạp sau autoload này.
-    public AuthSession Auth => _auth ??= new AuthSession(ApiClient.Instance.Api, new FileTokenStore());
+    // Chỉ giữ refresh token trong bộ nhớ: không lưu lâu dài bằng khoá suy ra từ ID máy.
+    public AuthSession Auth => _auth ??= new AuthSession(ApiClient.Instance.Api, new MemoryTokenStore());
 
-    public override void _EnterTree() => Instance = this;
-
-    /// <summary>
-    /// Mã hoá bằng khoá suy ra từ ID máy: chỉ chống đọc lướt hoặc chép file sang máy khác,
-    /// không chống được phần mềm độc chạy trên chính máy đó.
-    /// </summary>
-    private sealed class FileTokenStore : ITokenStore
+    public override void _EnterTree()
     {
-        private const string Path = "user://session.dat";
-
-        private static string Key => "noobietoria:" + OS.GetUniqueId();
-
-        public string? Load()
+        Instance = this;
+        var legacyPath = ProjectSettings.GlobalizePath("user://session.dat");
+        if (FileAccess.FileExists("user://session.dat"))
         {
-            if (!FileAccess.FileExists(Path)) return null;
-            using var file = FileAccess.OpenEncryptedWithPass(Path, FileAccess.ModeFlags.Read, Key);
-            var token = file?.GetAsText();
-            return string.IsNullOrEmpty(token) ? null : token;
+            var error = DirAccess.RemoveAbsolute(legacyPath);
+            if (error != Error.Ok)
+                GD.PushWarning($"Could not remove legacy session file: {error} ({legacyPath})");
         }
+    }
 
-        public void Save(string refreshToken)
-        {
-            using var file = FileAccess.OpenEncryptedWithPass(Path, FileAccess.ModeFlags.Write, Key);
-            if (file == null)
-            {
-                GD.PushWarning($"Không lưu được phiên: {FileAccess.GetOpenError()}");
-                return;
-            }
-            file.StoreString(refreshToken);
-        }
+    private sealed class MemoryTokenStore : ITokenStore
+    {
+        private string? _token;
 
-        public void Clear()
-        {
-            if (FileAccess.FileExists(Path)) DirAccess.RemoveAbsolute(Path);
-        }
+        public string? Load() => _token;
+
+        public void Save(string refreshToken) => _token = refreshToken;
+
+        public void Clear() => _token = null;
     }
 }

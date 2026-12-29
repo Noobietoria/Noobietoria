@@ -21,6 +21,7 @@ public partial class Net : Node
     // client -> server
     public event Action<int, Vector3, float, string, string>? InputReceived;
     public event Action<int, string>? ChatReceived;
+    public event Action<int>? RespawnReceived;
 
     public static Net Attach(SceneTree tree, SceneMultiplayer multiplayer)
     {
@@ -55,4 +56,7 @@ public partial class Net : Node
 
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
     public void Say(string text) => ChatReceived?.Invoke(Multiplayer.GetRemoteSenderId(), text);
+
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    public void RequestRespawn() => RespawnReceived?.Invoke(Multiplayer.GetRemoteSenderId());
 }

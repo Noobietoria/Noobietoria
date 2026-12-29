@@ -1,7 +1,10 @@
 TOKEN_SECRET=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
 TICKET_SECRET=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
-SERVER_KEY=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
+SERVER_INSTANCE_KEYS={"default":"thay-bang-khoa-rieng-game-server-it-nhat-32-ky-tu"}
 ADMIN_KEY=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
+# Moderation là bắt buộc cho nội dung do người dùng tạo/chat; không có key thì request bị chặn.
+OPENAI_API_KEY=them-openai-api-key
+# OPENAI_MODERATION_URL=http://127.0.0.1:8799
 # SePay (tuỳ chọn): điền để nạp brick tự động; thiếu thì dùng duyệt tay qua ADMIN_KEY.
 SEPAY_WEBHOOK_KEY=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
 # SEPAY_ACC, SEPAY_BANK, SEPAY_HOLDER đặt trong wrangler.jsonc (hoặc khai báo ở đây cũng được).

@@ -12,7 +12,8 @@ export interface Env {
   WORLDS?: R2Bucket;
   TOKEN_SECRET: string;
   TICKET_SECRET: string;
-  SERVER_KEY: string;
+  /** JSON object mapping each game-server ID to its unique >=32-character secret. */
+  SERVER_INSTANCE_KEYS: string;
   /** Duyệt đơn nạp brick và gỡ vật phẩm. Để trống thì tắt API admin. */
   ADMIN_KEY?: string;
   /** SePay (tuỳ chọn): đặt đủ SEPAY_WEBHOOK_KEY + SEPAY_ACC + SEPAY_BANK thì đơn nạp tự xác nhận. */
@@ -20,14 +21,14 @@ export interface Env {
   SEPAY_ACC?: string;
   SEPAY_BANK?: string;
   SEPAY_HOLDER?: string;
-  /** OpenAI Moderation (tuỳ chọn): đặt OPENAI_API_KEY để lọc nội dung bằng AI. */
+  /** Moderation fail-closed: nội dung gửi sẽ bị từ chối nếu thiếu key hoặc API lỗi. */
   OPENAI_API_KEY?: string;
+  OPENAI_MODERATION_URL?: string;
   /** Crypto (tuỳ chọn): địa chỉ ví USDT nhận nạp brick (quản trị duyệt tay). */
   CRYPTO_USDT_ADDRESS?: string;
   CRYPTO_NETWORK?: string;
   /** Tỷ giá VND cho 1 USDT, dùng để tính số USDT cần gửi; 0 = chỉ hiện VND. */
   CRYPTO_USDT_VND?: string;
-  IP_HEADER?: string;
   GAME_SERVER_HOST: string;
   GAME_SERVER_PORT: string;
 }

@@ -12,7 +12,8 @@ namespace Noobietoria.Server;
 
 /// <summary>
 /// Game server chạy Godot headless:  godot --headless --path . ++ --server [--port=7777]
-/// Cần biến môi trường NOOBIETORIA_SERVER_KEY (= SERVER_KEY của API) và NOOBIETORIA_API_URL.
+/// Cần biến môi trường NOOBIETORIA_SERVER_INSTANCE_KEY (khóa riêng trong SERVER_INSTANCE_KEYS)
+/// và NOOBIETORIA_API_URL.
 /// Mỗi instance trong fleet cần NOOBIETORIA_SERVER_ID riêng và endpoint UDP công khai.
 /// </summary>
 public partial class GameServer : Node
@@ -28,7 +29,7 @@ public partial class GameServer : Node
         /// <summary>Độ cao cao nhất được phép khi đang bay (để chặn bay lên liên tục).</summary>
         public float Ceiling;
         public string Mode = "idle", Emote = "";
-        public ulong LastInput, LastChat, LastCorrect, LastViolation;
+        public ulong LastInput, LastChat, LastCorrect, LastViolation, LastRespawn;
         public int Violations;
         public bool Active;
     }
@@ -53,6 +54,7 @@ public partial class GameServer : Node
     /// <summary>Số vi phạm liên tiếp trước khi ngắt kết nối.</summary>
     private const int MaxViolationsBeforeKick = 12;
     private const ulong ViolationDecayMs = 3000;
+    private const ulong RespawnCooldownMs = 2000;
 
     /// <summary>Thế giới theo phòng: game tĩnh tính từ Worlds.Get, thế giới Studio đến từ vé xác thực.</summary>
     private readonly Dictionary<string, World> _rooms = new();
@@ -75,13 +77,13 @@ public partial class GameServer : Node
 
     public override void _Ready()
     {
-        var key = OS.GetEnvironment("NOOBIETORIA_SERVER_KEY");
+        var key = OS.GetEnvironment("NOOBIETORIA_SERVER_INSTANCE_KEY");
         var url = OS.GetEnvironment("NOOBIETORIA_API_URL") is { Length: > 0 } env
             ? new Uri(env.TrimEnd('/') + "/")
             : GameConfig.Instance.ApiBaseUrl;
         if (key.Length < 32)
         {
-            Fail("Thiếu NOOBIETORIA_SERVER_KEY (>= 32 ký tự).");
+            Fail("Thiếu NOOBIETORIA_SERVER_INSTANCE_KEY (>= 32 ký tự).");
             return;
         }
         if (url.Scheme != Uri.UriSchemeHttps && !url.IsLoopback)
@@ -89,8 +91,6 @@ public partial class GameServer : Node
             Fail("API ngoài máy phải dùng https, nếu không khoá server sẽ bị lộ.");
             return;
         }
-        _api = new NoobietoriaApi(url) { ServerKey = key };
-
         var port = 7777;
         foreach (var arg in OS.GetCmdlineUserArgs())
             if (arg.StartsWith("--port=") && int.TryParse(arg[7..], out var p)) port = p;
@@ -113,6 +113,7 @@ public partial class GameServer : Node
             Fail($"NOOBIETORIA_SERVER_CAPACITY phải từ 1 đến {MaxPeers}.");
             return;
         }
+        _api = new NoobietoriaApi(url) { ServerKey = key, ServerId = _serverId };
         if (port is < 1 or > 65535)
         {
             Fail($"Cổng không hợp lệ: {port} (phải là 1 - 65535).");
@@ -165,6 +166,7 @@ public partial class GameServer : Node
         _multiplayer.PeerDisconnected += id => OnDisconnected((int)id);
         _net.InputReceived += OnInput;
         _net.ChatReceived += OnChat;
+        _net.RespawnReceived += OnRespawn;
         Engine.MaxFps = 30;
         GD.Print($"Game server {_serverId} lắng nghe UDP {port}, API {url}");
     }
@@ -356,9 +358,7 @@ public partial class GameServer : Node
         mode = Modes.Contains(mode) ? mode : "idle";
 
         var world = _rooms.GetValueOrDefault(p.RoomId) ?? Worlds.Get(p.GameId);
-        // Thế giới Studio chạy script phía client nên có thể có khối server không biết;
-        // chỉ kiểm tra chặt (leo/bơi/bay/lơ lửng) với game tĩnh.
-        var strict = !p.GameId.StartsWith("w-");
+        var strict = true;
         // Không tin mode do client khai: leo chỉ khi đứng cạnh TrussPart, bơi chỉ khi ở trong nước.
         var climbing = strict
             ? mode == "climb" && OnTruss(world, position)
@@ -374,8 +374,6 @@ public partial class GameServer : Node
         var flatCap = MaxFlatBurst + Movement.Run * 1.15f * MathF.Max(dt - Net.SendRate, 0f);
         var nextBudget = MathF.Min(p.FlatBudget + (swimming ? Movement.Swim : Movement.Run) * 1.15f * dt, flatCap);
 
-        // Về đúng điểm spawn (ngã xuống vực, hoặc người chơi bấm Hồi sinh) luôn được chấp nhận.
-        var respawn = position.DistanceTo(world.Spawn) < 2f;
         var delta = position - p.Position;
         var flat = new Vector2(delta.X, delta.Z).Length();
         var rise = MathF.Max(delta.Y, 0f);
@@ -411,25 +409,16 @@ public partial class GameServer : Node
         var noclip = Movement.Hits(world, position, .05f);
         p.LastInput = now;
 
-        if (!respawn && (speedHack || flying || hovering || noclip))
+        if (speedHack || flying || hovering || noclip)
         {
             var reason = speedHack ? "speed" : flying ? "fly" : hovering ? "hover" : "noclip";
             RegisterViolation(id, p, reason, now);
             return;
         }
 
-        if (respawn)
-        {
-            p.FlatBudget = MaxFlatBurst;
-            p.AirTime = 0f;
-            p.Ceiling = position.Y + JumpAllowance;
-        }
-        else
-        {
-            p.FlatBudget = nextBudget - flat;
-            p.AirTime = nextAirTime;
-            p.Ceiling = nextCeiling;
-        }
+        p.FlatBudget = nextBudget - flat;
+        p.AirTime = nextAirTime;
+        p.Ceiling = nextCeiling;
         if (p.Violations > 0 && now - p.LastViolation >= ViolationDecayMs)
         {
             p.Violations--;
@@ -439,6 +428,22 @@ public partial class GameServer : Node
         p.Yaw = yaw;
         p.Mode = mode;
         p.Emote = Pauly.IsEmote(emote) ? emote : "";
+    }
+
+    private void OnRespawn(int id)
+    {
+        if (!_players.TryGetValue(id, out var player) || !player.Active) return;
+        var now = Time.GetTicksMsec();
+        if (now - player.LastRespawn < RespawnCooldownMs) return;
+        player.LastRespawn = now;
+        var spawn = (_rooms.GetValueOrDefault(player.RoomId) ?? Worlds.Get(player.GameId)).Spawn;
+        player.Position = spawn;
+        player.FlatBudget = MaxFlatBurst;
+        player.AirTime = 0;
+        player.Ceiling = spawn.Y + JumpAllowance;
+        player.Mode = "idle";
+        player.Emote = "";
+        _net.RpcId(id, Net.MethodName.Correct, spawn);
     }
 
     private void RegisterViolation(int id, Player p, string reason, ulong now)
@@ -477,11 +482,11 @@ public partial class GameServer : Node
         try
         {
             var moderation = await _api.PostAsync<ModerationResult>("v1/server/moderation", new { text });
-            if (moderation.Flagged) return;
+            if (!moderation.Enabled || moderation.Flagged) return;
         }
         catch (ApiException)
         {
-            // Không gọi được bộ lọc thì vẫn cho gửi.
+            return;
         }
         // Chỉ trừ slot sau khi moderation xong để tin bị chặn/không gửi không chiếm 700ms.
         if (!_players.TryGetValue(id, out p) || !p.Active) return;
