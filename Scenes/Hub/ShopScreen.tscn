@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://Scripts/UI/ShopScreen.cs" id="1"]
+
+[node name="ShopScreen" type="Control"]
+script = ExtResource("1")

@@ -1,0 +1,7 @@
+TOKEN_SECRET=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
+TICKET_SECRET=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
+SERVER_KEY=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
+ADMIN_KEY=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
+# SePay (tuỳ chọn): điền để nạp brick tự động; thiếu thì dùng duyệt tay qua ADMIN_KEY.
+SEPAY_WEBHOOK_KEY=doi-chuoi-nay-thanh-bi-mat-ngau-nhien-32+
+# SEPAY_ACC, SEPAY_BANK, SEPAY_HOLDER đặt trong wrangler.jsonc (hoặc khai báo ở đây cũng được).

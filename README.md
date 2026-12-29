@@ -1,0 +1,95 @@
+# Noobietoria
+
+[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](https://opensource.org/licenses/MPL-2.0)
+
+Noobietoria is a fully open-source, Polytoria/Roblox-style multiplayer game platform built with **Godot 4.7 (C#)**, a native **Luau** scripting bridge, and a **Cloudflare Workers** backend API.
+
+## Features
+
+- **Game Client (`Godot 4.7 / C# / .NET 8`)** — Authentication, session management, deeplink routing, world browsing, economy/wallet UI, avatar rendering (`Characters/pauly.glb`), and multiplayer play.
+- **Built-in Studio (`Scripts/Studio/`)** — World creation and editing tools outputting `.npl` packages.
+- **Luau Scripting Runtime (`native/`)** — Sandboxed native C++ bridge (`noobluau`) embedding [Luau](https://github.com/luau-lang/luau) (MIT) with memory and execution-time limits, plus prebuilt binaries for Windows (`noobluau.dll`) and Linux (`libnoobluau.so`).
+- **Backend API (`server/`)** — Cloudflare Workers + TypeScript service using Durable Objects (`AccountsDO`, `MatchmakerDO`, `WorldServicesDO`) and R2 (`noobietoria-worlds`).
+
+## Project Structure
+
+```text
+noobietoria/
+├── Characters/          # 3D character assets (e.g., pauly.glb)
+├── Fonts/               # UI fonts
+├── Scenes/              # Godot scenes (Boot.tscn)
+├── Scripts/             # C# source code
+│   ├── Auth/            # Auth session & manager
+│   ├── Core/            # Boot, config, scene router
+│   ├── Deeplink/        # Deeplink handling
+│   ├── Game/            # Gameplay, character & Luau runtime
+│   ├── Network/         # HTTP/API client
+│   ├── Server/          # Dedicated/local game server logic
+│   ├── Studio/          # World studio tooling
+│   └── UI/              # Client screens and widgets
+├── native/              # Native C++ Luau bridge (noobluau) & prebuilt binaries
+├── server/              # Cloudflare Workers backend (TypeScript)
+│   ├── src/             # Workers & Durable Objects source
+│   ├── test/            # End-to-end tests
+│   └── .dev.vars.example
+├── tools/               # Python utility & Luau smoke-test scripts
+├── fetch/               # API & instance reference docs
+├── project.godot        # Godot 4.7 project configuration
+├── Noobietoria.csproj   # .NET 8 / Godot.NET.Sdk project
+└── LICENSE              # Mozilla Public License 2.0
+```
+
+## Getting Started
+
+### 1. Game Client (Godot 4.7 + .NET)
+
+Prerequisites:
+- [Godot 4.7 (.NET / Mono edition)](https://godotengine.org/)
+- [.NET 8 SDK](https://dotnet.microsoft.com/) (and .NET 9 SDK if exporting for Android)
+- [Git LFS](https://git-lfs.com/) to pull binary assets (`.glb`, `.png`, `.ttf`, `.dll`, `.so`)
+
+Steps:
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/noobietoria/Noobietoria.git
+   cd Noobietoria
+   git lfs pull
+   ```
+2. Open `project.godot` in Godot 4.7 (.NET) and run `Scenes/Boot.tscn`.
+
+### 2. Backend API (`server/`)
+
+Prerequisites:
+- [Node.js](https://nodejs.org/) and npm
+
+Steps:
+```bash
+cd server
+npm install
+cp .dev.vars.example .dev.vars
+```
+Edit `server/.dev.vars` with your own random secrets (minimum 32 characters each). **Never commit `server/.dev.vars`.**
+
+Common commands:
+```bash
+npm run dev      # Run locally with Wrangler
+npm run check    # Type-check with TypeScript
+npm run build    # Bundle with esbuild
+npm test         # Run test suite (e2e, hub, services)
+npm run deploy   # Deploy to Cloudflare Workers
+```
+
+### 3. Native Luau Bridge (`native/`)
+
+Prebuilt binaries are included in `native/bin/`. To rebuild from source, see [native/README.md](native/README.md).
+
+## Contributing
+
+Contributions, issues, and pull requests are welcome!
+
+## License
+
+This project is licensed under the **Mozilla Public License Version 2.0 (MPL-2.0)** — see the [LICENSE](LICENSE) file for the full text.
+
+Third-party components:
+- [Luau](https://github.com/luau-lang/luau) in `native/` is licensed under the MIT License (see [native/LUAU-LICENSE.txt](native/LUAU-LICENSE.txt)).

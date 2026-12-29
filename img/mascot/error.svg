@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 64 64" width="512" height="512" xmlns="http://www.w3.org/2000/svg">
+  <path d="M32 13V8" stroke="#2a1819" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M32 9c0-5 5-7 9-6-.5 4-3 7-9 6z" fill="#9edbab" stroke="#2a1819" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="9" y="13" width="46" height="40" rx="12" fill="#cd7a7b" stroke="#2a1819" stroke-width="2.6"/>
+  <path d="M15 20q0-3 4-3h8" stroke="#fff" stroke-opacity=".45" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+  <ellipse cx="17.5" cy="40" rx="3.4" ry="2.2" fill="#fff" fill-opacity=".3"/><ellipse cx="46.5" cy="40" rx="3.4" ry="2.2" fill="#fff" fill-opacity=".3"/>
+  <path d="M22 28l8 8M30 28l-8 8M34 28l8 8M42 28l-8 8" stroke="#2a1819" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M26 45l3-3 3 3 3-3 3 3" stroke="#2a1819" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="20" y="53" width="9" height="6" rx="2.5" fill="#cd7a7b" stroke="#2a1819" stroke-width="2.4"/>
+  <rect x="35" y="53" width="9" height="6" rx="2.5" fill="#cd7a7b" stroke="#2a1819" stroke-width="2.4"/>
+</svg>

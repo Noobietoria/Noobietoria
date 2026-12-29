@@ -1,0 +1,29 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Secrets & local environment (never commit)
+server/.dev.vars
+server/data/
+.env
+.env.*
+*.local
+
+# Dependencies & build output
+build/
+server/node_modules/
+server/dist/
+server/.wrangler/
+
+# Local archives & tool metadata
+archive.zip
+.cloud-attachments/
+.freebuff/
+
+# IDE / OS
+.vs/
+.vscode/
+*.user
+*.log
+.DS_Store
+Thumbs.db

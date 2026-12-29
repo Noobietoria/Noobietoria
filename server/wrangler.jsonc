@@ -1,0 +1,34 @@
+{
+  "name": "noobietoria-api",
+  // Đặt account_id trong wrangler.<env>.jsonc hoặc env CLOUDFLARE_ACCOUNT_ID khi deploy.
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [
+      { "name": "ACCOUNTS", "class_name": "AccountsDO" },
+      { "name": "MATCHMAKER", "class_name": "MatchmakerDO" },
+      { "name": "WORLD_SERVICES", "class_name": "WorldServicesDO" }
+    ]
+  },
+  // Tệp thế giới Studio (.npl = ZIP đổi đuôi). Tạo bucket trước khi deploy:
+  //   npx wrangler r2 bucket create noobietoria-worlds
+  "r2_buckets": [
+    { "binding": "WORLDS", "bucket_name": "noobietoria-worlds" }
+  ],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AccountsDO", "MatchmakerDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["WorldServicesDO"] }
+  ],
+  "vars": {
+    "IP_HEADER": "CF-Connecting-IP",
+    // Đặt host/port game server thật khi deploy (ví dụ qua wrangler.<env>.jsonc hoặc .dev.vars).
+    "GAME_SERVER_HOST": "127.0.0.1",
+    "GAME_SERVER_PORT": "7777",
+    "SEPAY_ACC": "",
+    "SEPAY_BANK": "",
+    "SEPAY_HOLDER": ""
+  }
+  // Secrets (mỗi cái >= 32 ký tự): TOKEN_SECRET, TICKET_SECRET, SERVER_KEY
+  // SePay (tuỳ chọn): secret SEPAY_WEBHOOK_KEY + điền SEPAY_ACC/SEPAY_BANK/SEPAY_HOLDER ở trên để nạp brick tự động.
+  // Local: file .dev.vars. Production: npx wrangler secret put <TÊN>
+}
