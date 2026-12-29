@@ -1,8 +1,25 @@
+<div align="center">
+
+<picture>
+    <source media="(prefers-color-scheme: light)" srcset="img/logofullwhite.svg">
+    <img alt="Noobietoria Cover" src="img/logofullwhite.svg" width="600px">
+</picture>
+
 # Noobietoria
 
-[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](https://opensource.org/licenses/MPL-2.0)
+*A fully open-source, Polytoria/Roblox-style multiplayer game platform built with Godot 4.7 (C#), a native Luau scripting bridge, and a Cloudflare Workers backend API.*
 
-Noobietoria is a fully open-source, Polytoria/Roblox-style multiplayer game platform built with **Godot 4.7 (C#)**, a native **Luau** scripting bridge, and a **Cloudflare Workers** backend API.
+[![Issues](https://img.shields.io/github/issues-raw/noobietoria/noobietoria?color=cd7a7b&label=issues&style=for-the-badge)](https://github.com/noobietoria/noobietoria/issues)
+[![Pull Requests](https://img.shields.io/github/issues-pr-raw/noobietoria/noobietoria?color=cd7a7b&label=PRs&style=for-the-badge)](https://github.com/noobietoria/noobietoria/pulls)
+[![Contributors](https://img.shields.io/github/contributors/noobietoria/noobietoria?color=cd7a7b&label=contributors&style=for-the-badge)](https://github.com/noobietoria/noobietoria/graphs/contributors)
+[![Lines of Code](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Noobietoria/Noobietoria/refs/heads/main/.github/assets/loc.json?style=flat&logoColor=white&color=cd7a7b&style=for-the-badge)](https://github.com/noobietoria/noobietoria)
+[![Commit Activity](https://img.shields.io/github/commit-activity/m/noobietoria/noobietoria?color=cd7a7b&label=commits&style=for-the-badge)](https://github.com/noobietoria/noobietoria/commits)
+[![Last Commit](https://img.shields.io/github/last-commit/noobietoria/noobietoria?color=cd7a7b&label=last%20commit&style=for-the-badge)](https://github.com/noobietoria/noobietoria/commits)
+[![License: MPL 2.0](https://img.shields.io/badge/license-MPL%202.0-cd7a7b?style=for-the-badge)](LICENSE)
+
+</div>
+
+---
 
 ## Features
 
