@@ -7,6 +7,7 @@
     "bindings": [
       { "name": "ACCOUNTS", "class_name": "AccountsDO" },
       { "name": "MATCHMAKER", "class_name": "MatchmakerDO" },
+      { "name": "SERVER_REGISTRY", "class_name": "ServerRegistryDO" },
       { "name": "WORLD_SERVICES", "class_name": "WorldServicesDO" }
     ]
   },
@@ -17,7 +18,8 @@
   ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["AccountsDO", "MatchmakerDO"] },
-    { "tag": "v2", "new_sqlite_classes": ["WorldServicesDO"] }
+    { "tag": "v2", "new_sqlite_classes": ["WorldServicesDO"] },
+    { "tag": "v3", "new_sqlite_classes": ["ServerRegistryDO"] }
   ],
   "vars": {
     "IP_HEADER": "CF-Connecting-IP",

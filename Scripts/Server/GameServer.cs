@@ -13,6 +13,7 @@ namespace Noobietoria.Server;
 /// <summary>
 /// Game server chạy Godot headless:  godot --headless --path . ++ --server [--port=7777]
 /// Cần biến môi trường NOOBIETORIA_SERVER_KEY (= SERVER_KEY của API) và NOOBIETORIA_API_URL.
+/// Mỗi instance trong fleet cần NOOBIETORIA_SERVER_ID riêng và endpoint UDP công khai.
 /// </summary>
 public partial class GameServer : Node
 {
@@ -62,11 +63,15 @@ public partial class GameServer : Node
 
     private readonly Dictionary<int, Player> _players = new();
     private readonly HashSet<int> _verifying = new();
+    private string _serverId = "default";
+    private string _publicHost = "";
+    private int _serverPort = 7777;
+    private int _serverCapacity = MaxPeers;
     private SceneMultiplayer _multiplayer = null!;
     private Net _net = null!;
     private NoobietoriaApi _api = null!;
-    private double _sendTimer, _heartbeatTimer, _tlsTimer;
-    private bool _tlsErrorLogged, _tlsPublished;
+    private double _sendTimer, _heartbeatTimer, _registrationTimer;
+    private bool _registrationErrorLogged, _registered;
 
     public override void _Ready()
     {
@@ -89,11 +94,31 @@ public partial class GameServer : Node
         var port = 7777;
         foreach (var arg in OS.GetCmdlineUserArgs())
             if (arg.StartsWith("--port=") && int.TryParse(arg[7..], out var p)) port = p;
+        var serverId = OS.GetEnvironment("NOOBIETORIA_SERVER_ID");
+        if (serverId.Length > 0) _serverId = serverId;
+        _publicHost = OS.GetEnvironment("NOOBIETORIA_SERVER_HOST");
+        var capacity = OS.GetEnvironment("NOOBIETORIA_SERVER_CAPACITY");
+        if (capacity.Length > 0 && !int.TryParse(capacity, out _serverCapacity))
+        {
+            Fail("NOOBIETORIA_SERVER_CAPACITY phải là số nguyên từ 1 đến 200.");
+            return;
+        }
+        if (_serverId.Length > 64 || !_serverId.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
+        {
+            Fail("NOOBIETORIA_SERVER_ID chỉ được gồm chữ, số, dấu chấm, gạch dưới hoặc gạch ngang.");
+            return;
+        }
+        if (_serverCapacity is < 1 or > MaxPeers)
+        {
+            Fail($"NOOBIETORIA_SERVER_CAPACITY phải từ 1 đến {MaxPeers}.");
+            return;
+        }
         if (port is < 1 or > 65535)
         {
             Fail($"Cổng không hợp lệ: {port} (phải là 1 - 65535).");
             return;
         }
+        _serverPort = port;
 
         // ENet trả CantCreate khi không bind được cổng UDP — gần như luôn do một tiến trình
         // khác đang giữ cổng (thường là bản server chạy trước chưa thoát hẳn, Windows giữ
@@ -128,9 +153,9 @@ public partial class GameServer : Node
 
         // DTLS: mã hoá UDP cho mọi kết nối client. Đặt NOOBIETORIA_TLS_CERT/NOOBIETORIA_TLS_KEY
         // trỏ tới chứng chỉ thật (PEM) để dùng Let's Encrypt; để trống thì tự cấp chứng chỉ
-        // self-signed (CN=noobietoria-server) và công bố qua heartbeat cho client ghim.
+        // self-signed (CN=noobietoria-server) và đăng ký cùng endpoint để client ghim.
         if (!SetupTls(peer)) return;
-        _ = PublishTls();
+        _ = RegisterInstance();
 
         _multiplayer = new SceneMultiplayer { ServerRelay = false, AuthTimeout = 10 };
         _multiplayer.AuthCallback = Callable.From<int, byte[]>(OnAuth);
@@ -141,7 +166,7 @@ public partial class GameServer : Node
         _net.InputReceived += OnInput;
         _net.ChatReceived += OnChat;
         Engine.MaxFps = 30;
-        GD.Print($"Game server lắng nghe UDP {port}, API {url}");
+        GD.Print($"Game server {_serverId} lắng nghe UDP {port}, API {url}");
     }
 
     private void Fail(string message)
@@ -230,7 +255,7 @@ public partial class GameServer : Node
         try
         {
             var result = await _api.PostAsync<Verified>("v1/server/tickets/verify",
-                new { ticket = Encoding.UTF8.GetString(data) });
+                new { ticket = Encoding.UTF8.GetString(data), serverId = _serverId });
             // Peer có thể đã ngắt trong lúc chờ API.
             if (!_multiplayer.GetAuthenticatingPeers().Contains(id)) return;
 
@@ -246,10 +271,12 @@ public partial class GameServer : Node
             if (worldJson != "") _roomWorldJson[result.RoomId] = worldJson;
             _players[id] = new Player
             {
-                UserId = result.Profile.Id, Name = result.Profile.DisplayName,
+                UserId = result.Profile.Id,
+                Name = result.Profile.DisplayName,
                 Skin = result.Profile.Avatar.GetValueOrDefault("skinColor", "#f2c9a0"),
                 AvatarJson = System.Text.Json.JsonSerializer.Serialize(result.Profile.Avatar),
-                GameId = result.GameId, RoomId = result.RoomId,
+                GameId = result.GameId,
+                RoomId = result.RoomId,
                 Position = world.Spawn,
                 Ceiling = world.Spawn.Y + JumpAllowance,
                 LastInput = Time.GetTicksMsec(),
@@ -479,12 +506,12 @@ public partial class GameServer : Node
                     _net.RpcId(other, Net.MethodName.PlayerState, id, p.Position, p.Yaw, p.Mode, p.Emote);
             }
         }
-        _tlsTimer += delta;
-        // Chưa công bố được (API chưa chạy / lỗi) thì thử lại mỗi 5 giây; xong rồi thì mỗi 30 giây.
-        if (_tlsTimer >= (_tlsPublished ? HeartbeatEvery : 5))
+        _registrationTimer += delta;
+        // Chưa đăng ký được thì thử lại mỗi 5 giây; sau đó gia hạn lease mỗi 30 giây.
+        if (_registrationTimer >= (_registered ? HeartbeatEvery : 5))
         {
-            _tlsTimer = 0;
-            _ = PublishTls();
+            _registrationTimer = 0;
+            _ = RegisterInstance();
         }
         _heartbeatTimer += delta;
         if (_heartbeatTimer >= HeartbeatEvery)
@@ -495,22 +522,30 @@ public partial class GameServer : Node
         }
     }
 
-    /// <summary>Công bố chứng chỉ DTLS lên API ngay khi khởi động để client đầu tiên vào được ngay.</summary>
-    private async System.Threading.Tasks.Task PublishTls()
+    /// <summary>Đăng ký endpoint và chứng chỉ DTLS; lặp lại để gia hạn lease của server.</summary>
+    private async System.Threading.Tasks.Task RegisterInstance()
     {
         try
         {
-            await _api.PostAsync<object>("v1/server/tls", new { cert = _tlsCertPem, cn = _tlsCn });
-            if (!_tlsPublished) GD.Print("Đã công bố chứng chỉ DTLS lên API.");
-            _tlsPublished = true;
-            _tlsErrorLogged = false;
+            await _api.PostAsync<object>("v1/server/register", new
+            {
+                serverId = _serverId,
+                host = _publicHost,
+                port = _serverPort,
+                capacity = _serverCapacity,
+                cert = _tlsCertPem,
+                cn = _tlsCn,
+            });
+            if (!_registered) GD.Print($"Đã đăng ký game server {_serverId} với API.");
+            _registered = true;
+            _registrationErrorLogged = false;
         }
         catch (Exception e)
         {
-            _tlsPublished = false;
-            if (_tlsErrorLogged) return;
-            _tlsErrorLogged = true;
-            GD.PrintErr($"Không công bố được chứng chỉ DTLS: {e.Message}");
+            _registered = false;
+            if (_registrationErrorLogged) return;
+            _registrationErrorLogged = true;
+            GD.PrintErr($"Không đăng ký được game server: {e.Message}");
         }
     }
 
@@ -519,7 +554,9 @@ public partial class GameServer : Node
         var userIds = _players.Values.Where(p => p.RoomId == roomId).Select(p => p.UserId).ToArray();
         try
         {
-            await _api.PostAsync<object>("v1/server/heartbeat", new { gameId, roomId, userIds });
+            await _api.PostAsync<object>(
+                "v1/server/heartbeat",
+                new { serverId = _serverId, gameId, roomId, userIds });
         }
         catch (ApiException e)
         {

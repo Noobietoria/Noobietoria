@@ -63,18 +63,41 @@ await expect(401, "POST", "/v1/auth/handoff/redeem", { body: { code: h.code } })
 
 // Vào phòng
 const { games } = await expect(200, "GET", "/v1/games");
+const serverIds = [`test-${id}-a`, `test-${id}-b`];
+await expect(204, "POST", "/v1/server/register", {
+  body: { serverId: serverIds[0], host: "127.0.0.1", port: 7777, capacity: 1, cert: "", cn: "" },
+  headers: { "X-Server-Key": SERVER_KEY },
+});
+await new Promise((resolve) => setTimeout(resolve, 5));
+await expect(204, "POST", "/v1/server/register", {
+  body: { serverId: serverIds[1], host: "127.0.0.1", port: 7778, capacity: 1, cert: "", cn: "" },
+  headers: { "X-Server-Key": SERVER_KEY },
+});
 const join = await expect(200, "POST", `/v1/games/${games[0].id}/join`, { token: reg.accessToken });
+assert.ok(serverIds.includes(join.server.id));
 const server = { "X-Server-Key": SERVER_KEY };
 await expect(401, "POST", "/v1/server/tickets/verify", { body: { ticket: join.ticket } });
-const v = await expect(200, "POST", "/v1/server/tickets/verify", { body: { ticket: join.ticket }, headers: server });
+await expect(401, "POST", "/v1/server/tickets/verify", {
+  body: { ticket: join.ticket, serverId: "another-server" }, headers: server,
+});
+const v = await expect(200, "POST", "/v1/server/tickets/verify", {
+  body: { ticket: join.ticket, serverId: join.server.id }, headers: server,
+});
 assert.equal(v.roomId, join.roomId);
-await expect(401, "POST", "/v1/server/tickets/verify", { body: { ticket: join.ticket }, headers: server });
 await expect(204, "POST", "/v1/server/heartbeat", {
-  body: { gameId: games[0].id, roomId: join.roomId, userIds: [v.profile.id] }, headers: server,
+  body: {
+    serverId: join.server.id,
+    gameId: games[0].id,
+    roomId: join.roomId,
+    userIds: [v.profile.id],
+  },
+  headers: server,
 });
 const other = await expect(201, "POST", "/v1/auth/register", { body: { email: `c${id}@example.com`, username: `w_${id}`, password: "123456" } });
 const join2 = await expect(200, "POST", `/v1/games/${games[0].id}/join`, { token: other.accessToken });
-assert.equal(join2.roomId, join.roomId);
+assert.notEqual(join2.roomId, join.roomId);
+assert.ok(serverIds.includes(join2.server.id));
+assert.notEqual(join2.server.id, join.server.id);
 await expect(404, "POST", "/v1/games/khong-co/join", { token: reg.accessToken });
 await expect(200, "GET", `/play/${games[0].id}`);
 await expect(404, "GET", "/play/%3Cscript%3E");

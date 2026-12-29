@@ -99,8 +99,15 @@ await expect(404, "POST", `/v1/games/${w.id}/join`, B);
 await expect(404, "POST", "/v1/worlds", { ...B, body: { id: w.id, name: "Cướp", data } });
 await expect(200, "POST", "/v1/worlds", { ...A, body: { id: w.id, name: "Thử nghiệm", data, published: true } });
 await expect(404, "GET", `/v1/worlds/${w.id}`, B); // người khác không đọc được script
+await expect(204, "POST", "/v1/server/register", {
+  headers: { "X-Server-Key": SERVER_KEY },
+  body: { serverId: `hub-${id}`, host: "127.0.0.1", port: 7780, capacity: 200, cert: "", cn: "" },
+});
 const t = await expect(200, "POST", `/v1/games/${w.id}/join`, B);
-const v = await expect(200, "POST", "/v1/server/tickets/verify", { headers: { "X-Server-Key": SERVER_KEY }, body: { ticket: t.ticket } });
+const v = await expect(200, "POST", "/v1/server/tickets/verify", {
+  headers: { "X-Server-Key": SERVER_KEY },
+  body: { ticket: t.ticket, serverId: t.server.id },
+});
 assert.equal(v.world.scripts[0].source, "print('hi')");
 // Dọn dữ liệu test.
 for (const name of [`a_${id}`, `b_${id}`]) await expect(200, "POST", `/v1/admin/users/${name}/remove`, { headers: admin });

@@ -17,12 +17,14 @@ const api :Workerd.Worker = (
   durableObjectNamespaces = [
     (className = "AccountsDO", uniqueKey = "noobietoria-accounts-v1", enableSql = true),
     (className = "MatchmakerDO", uniqueKey = "noobietoria-matchmaker-v1", enableSql = true),
+    (className = "ServerRegistryDO", uniqueKey = "noobietoria-server-registry-v1", enableSql = true),
     (className = "WorldServicesDO", uniqueKey = "noobietoria-world-services-v1", enableSql = true),
   ],
   durableObjectStorage = (localDisk = "do-disk"),
   bindings = [
     (name = "ACCOUNTS", durableObjectNamespace = "AccountsDO"),
     (name = "MATCHMAKER", durableObjectNamespace = "MatchmakerDO"),
+    (name = "SERVER_REGISTRY", durableObjectNamespace = "ServerRegistryDO"),
     (name = "WORLD_SERVICES", durableObjectNamespace = "WorldServicesDO"),
     (name = "TOKEN_SECRET", fromEnvironment = "TOKEN_SECRET"),
     (name = "TICKET_SECRET", fromEnvironment = "TICKET_SECRET"),

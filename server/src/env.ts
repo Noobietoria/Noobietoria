@@ -1,10 +1,12 @@
 import type { AccountsDO } from "./accounts";
 import type { MatchmakerDO } from "./matchmaker";
+import type { ServerRegistryDO } from "./serverRegistry";
 import type { WorldServicesDO } from "./worldServices";
 
 export interface Env {
   ACCOUNTS: DurableObjectNamespace<AccountsDO>;
   MATCHMAKER: DurableObjectNamespace<MatchmakerDO>;
+  SERVER_REGISTRY: DurableObjectNamespace<ServerRegistryDO>;
   WORLD_SERVICES: DurableObjectNamespace<WorldServicesDO>;
   /** Kho R2 chứa tệp thế giới .npl (ZIP). Tuỳ chọn: thiếu thì chỉ lưu DB. */
   WORLDS?: R2Bucket;
