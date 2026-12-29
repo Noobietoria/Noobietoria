@@ -26,7 +26,8 @@
 - **Game Client (`Godot 4.7 / C# / .NET 8`)** — Authentication, session management, deeplink routing, world browsing, economy/wallet UI, avatar rendering (`Characters/pauly.glb`), and multiplayer play.
 - **Built-in Studio (`Scripts/Studio/`)** — World creation and editing tools outputting `.npl` packages.
 - **Luau Scripting Runtime (`native/`)** — Sandboxed native C++ bridge (`noobluau`) embedding [Luau](https://github.com/luau-lang/luau) (MIT) with memory and execution-time limits, plus prebuilt binaries for Windows (`noobluau.dll`) and Linux (`libnoobluau.so`).
-- **Backend API (`server/`)** — Cloudflare Workers + TypeScript service using Durable Objects (`AccountsDO`, `MatchmakerDO`, `WorldServicesDO`) and R2 (`noobietoria-worlds`).
+- **Backend API (`server/`)** — Cloudflare Workers + TypeScript service using Durable Objects (`AccountsDO`, `MatchmakerDO`, `ServerRegistryDO`, `WorldServicesDO`) and R2 (`noobietoria-worlds`).
+- **Multi-server matchmaking** — Dedicated servers register expiring leases; the API keeps each room on its assigned server and routes new rooms to servers with available capacity.
 
 ## Project Structure
 
@@ -95,6 +96,25 @@ npm run build    # Bundle with esbuild
 npm test         # Run test suite (e2e, hub, services)
 npm run deploy   # Deploy to Cloudflare Workers
 ```
+
+#### Multi-server game fleet
+
+Deploy the Worker with the `ServerRegistryDO` migration, then run one dedicated game-server process per public UDP endpoint. Each process needs a unique server ID; configure the public hostname/IP and UDP port that clients can reach:
+
+```bash
+NOOBIETORIA_SERVER_KEY=<SERVER_KEY> \
+NOOBIETORIA_API_URL=https://api.example.com \
+NOOBIETORIA_SERVER_ID=us-east-1-01 \
+NOOBIETORIA_SERVER_HOST=games-east.example.com \
+NOOBIETORIA_SERVER_CAPACITY=200 \
+godot --headless --path . -- --server --port=7777
+```
+
+Set a distinct `NOOBIETORIA_SERVER_ID`, `NOOBIETORIA_SERVER_HOST`, and port for every process. `NOOBIETORIA_SERVER_CAPACITY` is the maximum concurrent players on that process (1–200). The server renews its registry lease every 30 seconds; servers that stop renewing are removed after 90 seconds. Rooms stay pinned to one server, and new rooms are assigned to a server with free capacity. `GAME_SERVER_HOST` and `GAME_SERVER_PORT` remain as the single-server fallback when the registry has no live servers. Allow the configured UDP port through the host firewall.
+
+#### Current platform gaps
+
+The project already has account/avatar, world creation and publishing, Luau scripts, social features, moderation hooks, and a basic economy/catalog. Compared with a mature UGC platform, creator analytics and revenue payouts, world version history/rollback, player-facing server browsing, and automated server provisioning/autoscaling are still absent. The new fleet registry routes to operators' running servers; it does not provision infrastructure.
 
 ### 3. Native Luau Bridge (`native/`)
 

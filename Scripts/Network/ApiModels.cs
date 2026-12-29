@@ -17,7 +17,7 @@ public sealed record GameList(List<GameInfo> Games);
 /// Địa chỉ game server. Cert = chứng chỉ DTLS (PEM) mà API công bố cho client ghim
 /// (rỗng khi server không bật DTLS); Cn = Common Name phải khớp trên chứng chỉ.
 /// </summary>
-public sealed record ServerAddress(string Host, int Port, string Cert = "", string Cn = "");
+public sealed record ServerAddress(string Id, string Host, int Port, string Cert = "", string Cn = "");
 
 public sealed record JoinTicket(string Ticket, string RoomId, int ExpiresIn, ServerAddress Server);
 

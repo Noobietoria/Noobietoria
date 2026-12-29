@@ -1,12 +1,13 @@
 import { AccountsDO, type Session } from "./accounts";
 import { MatchmakerDO } from "./matchmaker";
+import { ServerRegistryDO } from "./serverRegistry";
 import { WorldServicesDO } from "./worldServices";
 import { AVATAR_SLOTS, GAMES, findGame } from "./catalog";
 import { randomToken, safeEqual, signToken, verifyToken } from "./crypto";
 import type { Env, Result } from "./env";
 import { moderationReason, moderateText } from "./moderation";
 
-export { AccountsDO, MatchmakerDO, WorldServicesDO };
+export { AccountsDO, MatchmakerDO, ServerRegistryDO, WorldServicesDO };
 
 const ACCESS_TTL = 15 * 60;
 const TICKET_TTL = 60;
@@ -191,6 +192,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const key = `${request.method} ${pathname}`;
   const accounts = () => env.ACCOUNTS.get(env.ACCOUNTS.idFromName("global"));
   const matchmaker = (gameId: string) => env.MATCHMAKER.get(env.MATCHMAKER.idFromName(gameId));
+  const serverRegistry = () => env.SERVER_REGISTRY.get(env.SERVER_REGISTRY.idFromName("global"));
   // Chứng chỉ DTLS dùng chung cho mọi game (game server công bố ngay khi khởi động).
   const tlsStore = () => matchmaker("__tls");
   const worldServices = (worldId: string) => env.WORLD_SERVICES.get(env.WORLD_SERVICES.idFromName(worldId));
@@ -337,13 +339,42 @@ async function route(request: Request, env: Env): Promise<Response> {
 
     case "POST /v1/server/tickets/verify": {
       await requireGameServer(request, env);
-      const ticket = str(await readBody(request), "ticket", 1024);
-      const claims = await verifyToken<{ sub: string; game: string; room: string; jti: string }>(ticket, env.TICKET_SECRET);
-      if (!claims || !(await matchmaker(claims.game).redeem(claims.sub, claims.jti)))
+      const body = await readBody(request);
+      const ticket = str(body, "ticket", 1024);
+      const serverId = str(body, "serverId", 64);
+      const claims = await verifyToken<{
+        sub: string;
+        game: string;
+        room: string;
+        jti: string;
+        server: string;
+      }>(ticket, env.TICKET_SECRET);
+      if (!claims || claims.server !== serverId
+        || !(await serverRegistry().redeem(claims.sub, claims.jti, serverId)))
         throw new HttpError(401, "bad_ticket", "Vé không hợp lệ, đã hết hạn hoặc đã dùng.");
       const profile = unwrap(await accounts().getProfile(claims.sub));
       const world = WORLD_ID.test(claims.game) ? unwrap(await hubCall("", "world.server", { id: claims.game })) : null;
       return json({ gameId: claims.game, roomId: claims.room, profile, world });
+    }
+    case "POST /v1/server/register": {
+      await requireGameServer(request, env);
+      const body = await readBody(request, 16_000);
+      const id = str(body, "serverId", 64);
+      if (!/^[A-Za-z0-9._-]+$/.test(id)) throw badInput("Mã game server không hợp lệ.");
+      const suppliedHost = typeof body.host === "string" ? body.host.trim() : "";
+      const host = suppliedHost || env.GAME_SERVER_HOST;
+      const port = body.port;
+      const capacity = body.capacity ?? 200;
+      const cert = typeof body.cert === "string" ? body.cert : "";
+      const cn = typeof body.cn === "string" ? body.cn : "";
+      if (!host || host.length > 253 || /[\s/\\]/.test(host)
+        || typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535
+        || typeof capacity !== "number" || !Number.isInteger(capacity) || capacity < 1 || capacity > 200
+        || cert.length > 8000 || cn.length > 200) {
+        throw badInput("Thông tin đăng ký game server không hợp lệ.");
+      }
+      await serverRegistry().register({ id, host, port, cert, cn, capacity });
+      return new Response(null, { status: 204 });
     }
     case "POST /v1/server/tls": {
       // Game server công bố chứng chỉ DTLS ngay khi khởi động, trước khi có người vào.
@@ -366,10 +397,12 @@ async function route(request: Request, env: Env): Promise<Response> {
       const gameId = str(body, "gameId", 40);
       const game = findGame(gameId) ?? (WORLD_ID.test(gameId) ? { maxPlayers: WORLD_PLAYERS } : undefined);
       const roomId = str(body, "roomId", 64);
+      const serverId = str(body, "serverId", 64);
       const ids = body.userIds;
       if (!game || !Array.isArray(ids) || ids.length > game.maxPlayers || !ids.every((x) => typeof x === "string" && x.length <= 64))
         throw badInput("Heartbeat không hợp lệ.");
-      await matchmaker(gameId).heartbeat(roomId, ids as string[]);
+      if (!(await serverRegistry().heartbeat(serverId, gameId, roomId, ids as string[])))
+        throw new HttpError(409, "server_room_mismatch", "Phòng không thuộc game server này.");
       // Chứng chỉ DTLS của game server (tuỳ chọn): client ghim chứng chỉ này khi vào game.
       if (typeof body.cert === "string" && body.cert.length > 0)
         await tlsStore().setCert(body.cert, typeof body.cn === "string" ? body.cn : "");
@@ -388,15 +421,29 @@ async function route(request: Request, env: Env): Promise<Response> {
       game = { id: join[1]!, maxPlayers: WORLD_PLAYERS };
     }
     if (!game) throw new HttpError(404, "not_found", "Không tìm thấy game.");
-    const jti = randomToken(16);
-    const roomId = await matchmaker(game.id).reserve(user.sub, jti, game.maxPlayers);
+    const port = Number(env.GAME_SERVER_PORT);
+    if (!env.GAME_SERVER_HOST || !Number.isInteger(port) || port < 1 || port > 65535)
+      throw new HttpError(503, "no_server", "Chưa có game server khả dụng.");
     const tls = await tlsStore().getCert();
-    const ticket = await signToken({ sub: user.sub, game: game.id, room: roomId, jti }, env.TICKET_SECRET, TICKET_TTL);
+    const jti = randomToken(16);
+    const allocation = await serverRegistry().reserve(
+      game.id,
+      user.sub,
+      jti,
+      game.maxPlayers,
+      { id: "default", host: env.GAME_SERVER_HOST, port, cert: tls.cert, cn: tls.cn, capacity: 200 },
+    );
+    if (!allocation) throw new HttpError(503, "no_server", "Hiện không có game server còn chỗ.");
+    const ticket = await signToken(
+      { sub: user.sub, game: game.id, room: allocation.roomId, jti, server: allocation.server.id },
+      env.TICKET_SECRET,
+      TICKET_TTL,
+    );
     return json({
       ticket,
-      roomId,
+      roomId: allocation.roomId,
       expiresIn: TICKET_TTL,
-      server: { host: env.GAME_SERVER_HOST, port: Number(env.GAME_SERVER_PORT), cert: tls.cert, cn: tls.cn },
+      server: allocation.server,
     });
   }
 
