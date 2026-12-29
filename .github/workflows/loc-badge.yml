@@ -1,0 +1,56 @@
+name: Update LoC Badge
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  update-loc:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Install cloc
+        run: sudo apt-get update && sudo apt-get install -y cloc
+
+      - name: Count Lines of Code and Update JSON
+        run: |
+          TOTAL_LINES=$(cloc . --sum-one --quiet | grep "^SUM:" | awk '{print $3 + $4 + $5}')
+          TOTAL_LINES=$(echo "$TOTAL_LINES" | tr -cd '0-9')
+          echo "Total lines (including blanks, comments, etc): $TOTAL_LINES"
+
+          python3 -c "
+          import json, os, datetime
+
+          total_str = '$TOTAL_LINES'
+          total = int(total_str) if total_str.isdigit() else 0
+          formatted = f'{total:,}'
+          path = '.github/assets/loc.json'
+
+          os.makedirs(os.path.dirname(path), exist_ok=True)
+
+          if os.path.exists(path):
+              try:
+                  with open(path, 'r') as f:
+                      data = json.load(f)
+              except json.JSONDecodeError:
+                  data = {'schemaVersion': 1, 'label': 'lines of code', 'color': 'cd7a7b'}
+          else:
+              data = {'schemaVersion': 1, 'label': 'lines of code', 'color': 'cd7a7b'}
+
+          data['message'] = formatted
+          data['last_updated'] = datetime.datetime.now().isoformat()
+
+          with open(path, 'w') as f:
+              json.dump(data, f, indent=2)
+          "
+
+      - name: Commit and push if changed
+        uses: stefanzweifel/git-auto-commit-action@v4
+        with:
+          commit_message: "Auto-update Lines of Code badge data"
+          file_pattern: ".github/assets/loc.json"
